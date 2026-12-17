@@ -1,0 +1,8 @@
+{
+  "processors": 2,
+  "horizon": 9,
+  "tasks": [
+    {"name": "τ1", "C": 2, "T": 3},
+    {"name": "τ2", "C": 2, "T": 3}
+  ]
+}

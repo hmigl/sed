@@ -118,34 +118,46 @@ def verificar_deadlines(t, prontos, perdas, eventos):
             registrar_evento(eventos, t, "perda de deadline", job)
 
 
-def escolher_job(prontos, prioridade):
-    """O job pronto de maior prioridade (menor valor), ou None se não há nenhum.
+def escolher_jobs(prontos, prioridade, n):
+    """Os n jobs prontos de maior prioridade (menor valor): um por processador.
 
     Empate de prioridade: ganha quem foi liberado antes e, depois, o menor nome.
     """
-    if not prontos:
-        return None
-    return min(prontos, key=lambda job: (prioridade(job), job["liberacao"], job["tarefa"]))
+    ordenados = sorted(
+        prontos, key=lambda job: (prioridade(job), job["liberacao"], job["tarefa"])
+    )
+    return ordenados[:n]
 
 
-def trocar_job(t, rodando, escolhido, eventos):
-    """Registra a troca no processador: quem sai (preempção) e quem entra (início)."""
-    if escolhido is rodando:
-        return  # o mesmo job continua rodando: nada muda
-    if rodando is not None:
-        registrar_evento(eventos, t, "preempção", rodando)
-    if escolhido is not None:
-        registrar_evento(eventos, t, "início", escolhido)
+def alocar(t, rodando, escolhidos, eventos):
+    """Põe os jobs escolhidos nos processadores e registra as trocas.
+
+    `rodando[i]` é o job no processador i (None = ocioso).
+      - quem continua escolhido fica no mesmo processador;
+      - quem não foi escolhido sai (preempção);
+      - quem entra ocupa o primeiro processador livre (início).
+    Um job preemptado pode voltar depois em outro processador (migração).
+    """
+    novo = [job if job in escolhidos else None for job in rodando]
+    for job in rodando:
+        if job is not None and job not in escolhidos:
+            registrar_evento(eventos, t, "preempção", job)
+    for job in escolhidos:
+        if job not in novo:
+            novo[novo.index(None)] = job
+            registrar_evento(eventos, t, "início", job)
+    return novo
 
 
 def proximo_instante(t, rodando, proxima_liberacao, horizonte):
-    """O próximo evento: a próxima liberação ou o fim do job que está rodando.
+    """O próximo evento: a próxima liberação ou o fim mais próximo de um job.
 
     É aqui que o tempo SALTA: não passamos pelos instantes do meio.
     """
     proximo = min(min(proxima_liberacao.values()), horizonte)
-    if rodando is not None:
-        proximo = min(proximo, t + rodando["restante"])
+    for job in rodando:
+        if job is not None:
+            proximo = min(proximo, t + job["restante"])
     return proximo
 
 
@@ -168,19 +180,20 @@ def simular(cenario, algoritmo):
       - "instantes": os instantes em que o laço parou (só onde há evento);
       - "horizonte": até onde a simulação foi (padrão: o hiperperíodo);
       - "linha_do_tempo": por processador, a lista de (início, fim, tarefa);
-      - "resumo": utilização, limite e veredito do teste de utilização,
-        jobs concluídos e perdas de deadline.
+      - "resumo": utilização (total e por processador), limite e veredito do
+        teste de utilização (só com 1 processador), jobs concluídos e perdas.
     """
     prioridade = ALGORITMOS[algoritmo]
     tarefas = cenario["tasks"]
     horizonte = cenario.get("horizon", hiperperiodo(tarefas))
+    processadores = cenario.get("processors", 1)
 
     t = 0
     proxima_liberacao = {tarefa["name"]: 0 for tarefa in tarefas}
     prontos = []  # jobs liberados que ainda não terminaram
-    rodando = None  # job no processador (None = ocioso)
+    rodando = [None] * processadores  # job em cada processador (None = ocioso)
     eventos = []
-    linha = []  # linha do tempo do processador
+    linhas = [[] for _ in range(processadores)]  # linha do tempo de cada um
     concluidos = 0
     perdas = []  # (tarefa, número do job, deadline)
     instantes = [0]  # onde o laço parou: prova de que o tempo salta
@@ -192,41 +205,47 @@ def simular(cenario, algoritmo):
         # 1. Novos jobs chegam no instante t.
         liberar_jobs(t, tarefas, proxima_liberacao, prontos, eventos)
 
-        # 2. O escalonador põe no processador o job mais prioritário.
-        escolhido = escolher_job(prontos, prioridade)
-        trocar_job(t, rodando, escolhido, eventos)
-        rodando = escolhido
+        # 2. O escalonador põe nos N processadores os N jobs mais prioritários.
+        escolhidos = escolher_jobs(prontos, prioridade, processadores)
+        rodando = alocar(t, rodando, escolhidos, eventos)
 
-        # 3. O tempo salta até o próximo evento, descontando o que o job executou.
+        # 3. O tempo salta até o próximo evento, descontando o que cada job executou.
         proximo = proximo_instante(t, rodando, proxima_liberacao, horizonte)
-        if rodando is not None:
-            rodando["restante"] -= proximo - t
-            registrar_execucao(linha, t, proximo, rodando)
+        for cpu, job in enumerate(rodando):
+            if job is not None:
+                job["restante"] -= proximo - t
+                registrar_execucao(linhas[cpu], t, proximo, job)
         t = proximo
         instantes.append(t)
 
-        # 4. Se o job terminou, ele sai da fila de prontos e libera o processador.
-        if rodando is not None and rodando["restante"] == 0:
-            registrar_evento(eventos, t, "fim", rodando)
-            prontos.remove(rodando)
-            rodando = None
-            concluidos += 1
+        # 4. Quem terminou sai da fila de prontos e libera o seu processador.
+        for cpu, job in enumerate(rodando):
+            if job is not None and job["restante"] == 0:
+                registrar_evento(eventos, t, "fim", job)
+                prontos.remove(job)
+                rodando[cpu] = None
+                concluidos += 1
 
     # No fim do horizonte, confere quem ficou pendente no último instante.
     verificar_deadlines(t, prontos, perdas, eventos)
 
+    # O teste de utilização só vale para 1 processador: com mais, não há veredito.
     u = utilizacao(tarefas)
-    limite = LIMITES[algoritmo](len(tarefas)) if algoritmo in LIMITES else None
+    limite, conclusao = None, None
+    if processadores == 1:
+        limite = LIMITES[algoritmo](len(tarefas)) if algoritmo in LIMITES else None
+        conclusao = veredito(u, limite)
 
     return {
         "eventos": eventos,
         "instantes": instantes,
         "horizonte": horizonte,
-        "linha_do_tempo": [linha],
+        "linha_do_tempo": linhas,
         "resumo": {
             "utilizacao": u,
+            "utilizacao_por_processador": u / processadores,
             "limite": limite,
-            "veredito": veredito(u, limite),
+            "veredito": conclusao,
             "concluidos": concluidos,
             "perdas": perdas,
         },
@@ -308,20 +327,30 @@ def formatar(x):
     return f"{x:.2f}".replace(".", ",")
 
 
-def imprimir_resumo(resumo, algoritmo):
-    """Utilização e veredito do teste, jobs concluídos e perdas de deadline."""
-    u, limite = formatar(resumo["utilizacao"]), resumo["limite"]
-    print("Resumo:")
-    print(f"  utilização U = ΣC/T = {u}")
-    if limite is not None:
-        print(f"  teste de utilização do {algoritmo.upper()}: limite = {formatar(limite)}")
+def imprimir_veredito(resumo, algoritmo):
+    """O teste de utilização de 1 processador: limite do algoritmo e veredito."""
+    limite = resumo["limite"]
     explicacao = {
         "escalonável": f"U ≤ {formatar(limite or 0)}, todos os deadlines garantidos",
         "inconclusivo": "U passa do limite mas não de 1: o teste não garante, a simulação decide",
         "não escalonável": "U > 1: nenhum algoritmo dá conta em 1 processador",
         "sem teste": "este algoritmo não tem teste de utilização",
     }[resumo["veredito"]]
+    if limite is not None:
+        print(f"  teste de utilização do {algoritmo.upper()}: limite = {formatar(limite)}")
     print(f"  veredito: {resumo['veredito']} ({explicacao})")
+
+
+def imprimir_resumo(resumo, algoritmo):
+    """Utilização e veredito do teste, jobs concluídos e perdas de deadline."""
+    print("Resumo:")
+    print(f"  utilização U = ΣC/T = {formatar(resumo['utilizacao'])}")
+    if resumo["veredito"] is None:  # mais de um processador
+        por_cpu = formatar(resumo["utilizacao_por_processador"])
+        print(f"  utilização por processador: {por_cpu}")
+        print("  sem veredito: os testes de utilização só valem para 1 processador")
+    else:
+        imprimir_veredito(resumo, algoritmo)
     print(f"  jobs concluídos: {resumo['concluidos']}")
     print(f"  perdas de deadline: {len(resumo['perdas'])}")
     for tarefa, numero, deadline in resumo["perdas"]:

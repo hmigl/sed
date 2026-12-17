@@ -164,5 +164,90 @@ class TestVereditoDeUtilizacao(unittest.TestCase):
                 self.assertEqual(resumo["veredito"], "não escalonável")
 
 
+# Dois processadores: τ1:(2,3) e τ2:(2,3). U = 1,33 não cabe em 1 CPU.
+DOIS_PROCESSADORES = {
+    "processors": 2,
+    "tasks": [{"name": "τ1", "C": 2, "T": 3}, {"name": "τ2", "C": 2, "T": 3}],
+}
+
+
+class TestMultiprocessador(unittest.TestCase):
+    def test_com_dois_processadores_ninguem_perde_deadline(self):
+        for algoritmo in ("edf", "rm"):
+            with self.subTest(algoritmo=algoritmo):
+                resultado = simular(DOIS_PROCESSADORES, algoritmo)
+
+                self.assertEqual(
+                    resultado["linha_do_tempo"], [[(0, 2, "τ1")], [(0, 2, "τ2")]]
+                )
+                self.assertEqual(resultado["resumo"]["concluidos"], 2)
+                self.assertEqual(resultado["resumo"]["perdas"], [])
+
+    # τ1:(1,2), τ2:(1,2), τ3:(2,4) em 2 CPUs: uma fila só para os dois processadores.
+    GLOBAL = {
+        "processors": 2,
+        "tasks": [
+            {"name": "τ1", "C": 1, "T": 2},
+            {"name": "τ2", "C": 1, "T": 2},
+            {"name": "τ3", "C": 2, "T": 4},
+        ],
+    }
+
+    def test_edf_global_roda_os_dois_mais_prioritarios_e_migra(self):
+        resultado = simular(self.GLOBAL, "edf")
+
+        # t=2: τ1, τ2 e τ3 têm deadline 4; τ3 (liberado antes) segue na CPU 1
+        # e τ1 entra na CPU 2: começou na CPU 1 e agora roda na 2 (migração).
+        self.assertEqual(
+            resultado["linha_do_tempo"],
+            [
+                [(0, 1, "τ1"), (1, 3, "τ3"), (3, 4, "τ2")],
+                [(0, 1, "τ2"), (2, 3, "τ1")],
+            ],
+        )
+        # τ3 continua rodando em t=2: não há novo "início" para ele.
+        self.assertEqual(
+            [e for e in resultado["eventos"] if e[0] == 2],
+            [
+                (2, "liberação", "τ1", 2),
+                (2, "liberação", "τ2", 2),
+                (2, "início", "τ1", 2),
+            ],
+        )
+        self.assertEqual(resultado["resumo"]["perdas"], [])
+
+    def test_rm_global_preempta_a_tarefa_de_maior_periodo(self):
+        resultado = simular(self.GLOBAL, "rm")
+
+        # t=2: τ1 e τ2 (período 2) voltam e tiram τ3 (período 4) da CPU 1.
+        self.assertEqual(
+            resultado["linha_do_tempo"],
+            [
+                [(0, 1, "τ1"), (1, 2, "τ3"), (2, 3, "τ1"), (3, 4, "τ3")],
+                [(0, 1, "τ2"), (2, 3, "τ2")],
+            ],
+        )
+        self.assertIn((2, "preempção", "τ3", 1), resultado["eventos"])
+        self.assertEqual(resultado["resumo"]["perdas"], [])
+
+    def test_com_mais_de_um_processador_o_resumo_nao_da_veredito(self):
+        resumo = simular(DOIS_PROCESSADORES, "edf")["resumo"]
+
+        # Os testes de utilização (U ≤ 1, Liu-Layland) só valem para 1 CPU.
+        self.assertIsNone(resumo["limite"])
+        self.assertIsNone(resumo["veredito"])
+        # U = 2/3 + 2/3 = 1,33, dividido por 2 processadores = 0,67.
+        self.assertAlmostEqual(resumo["utilizacao_por_processador"], 0.6667, places=4)
+
+    def test_um_processador_explicito_da_o_mesmo_resultado_que_o_padrao(self):
+        for cenario in (SLIDES, COMPARACAO):
+            for algoritmo in ("edf", "rm"):
+                with self.subTest(algoritmo=algoritmo):
+                    explicito = dict(cenario, processors=1)
+                    self.assertEqual(
+                        simular(explicito, algoritmo), simular(cenario, algoritmo)
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()
