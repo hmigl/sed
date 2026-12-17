@@ -6,8 +6,12 @@ Modelo (o dos slides da disciplina):
   - o deadline é implícito: o job liberado em kT deve terminar até (k+1)T;
   - o escalonamento é preemptivo e a troca de contexto não tem custo.
 
+Com N processadores, o escalonamento é global: uma fila só de prontos e,
+a cada evento, os N jobs mais prioritários ocupam os N processadores.
+Um job preemptado pode voltar em outro processador (migração sem custo).
+
 O tempo não anda de 1 em 1: ele salta direto para o próximo evento
-(a próxima liberação ou o fim do job que está rodando).
+(a próxima liberação ou o fim mais próximo de um job em execução).
 """
 
 import json
@@ -172,6 +176,26 @@ def registrar_execucao(linha, inicio, fim, job):
         linha.append((inicio, fim, job["tarefa"]))
 
 
+def executar(t, proximo, rodando, linhas):
+    """Cada processador ocupado executa o seu job de t até `proximo`."""
+    for cpu, job in enumerate(rodando):
+        if job is not None:
+            job["restante"] -= proximo - t
+            registrar_execucao(linhas[cpu], t, proximo, job)
+
+
+def concluir_jobs(t, rodando, prontos, eventos):
+    """Tira dos processadores os jobs que terminaram; devolve quantos foram."""
+    terminados = 0
+    for cpu, job in enumerate(rodando):
+        if job is not None and job["restante"] == 0:
+            registrar_evento(eventos, t, "fim", job)
+            prontos.remove(job)
+            rodando[cpu] = None
+            terminados += 1
+    return terminados
+
+
 def simular(cenario, algoritmo):
     """Simula o cenário com o algoritmo dado e devolve o resultado como dados.
 
@@ -211,30 +235,21 @@ def simular(cenario, algoritmo):
 
         # 3. O tempo salta até o próximo evento, descontando o que cada job executou.
         proximo = proximo_instante(t, rodando, proxima_liberacao, horizonte)
-        for cpu, job in enumerate(rodando):
-            if job is not None:
-                job["restante"] -= proximo - t
-                registrar_execucao(linhas[cpu], t, proximo, job)
+        executar(t, proximo, rodando, linhas)
         t = proximo
         instantes.append(t)
 
         # 4. Quem terminou sai da fila de prontos e libera o seu processador.
-        for cpu, job in enumerate(rodando):
-            if job is not None and job["restante"] == 0:
-                registrar_evento(eventos, t, "fim", job)
-                prontos.remove(job)
-                rodando[cpu] = None
-                concluidos += 1
+        concluidos += concluir_jobs(t, rodando, prontos, eventos)
 
     # No fim do horizonte, confere quem ficou pendente no último instante.
     verificar_deadlines(t, prontos, perdas, eventos)
 
     # O teste de utilização só vale para 1 processador: com mais, não há veredito.
     u = utilizacao(tarefas)
-    limite, conclusao = None, None
-    if processadores == 1:
-        limite = LIMITES[algoritmo](len(tarefas)) if algoritmo in LIMITES else None
-        conclusao = veredito(u, limite)
+    limite = LIMITES[algoritmo](len(tarefas)) if algoritmo in LIMITES else None
+    if processadores > 1:
+        limite = None
 
     return {
         "eventos": eventos,
@@ -245,7 +260,8 @@ def simular(cenario, algoritmo):
             "utilizacao": u,
             "utilizacao_por_processador": u / processadores,
             "limite": limite,
-            "veredito": conclusao,
+            "veredito": veredito(u, limite) if processadores == 1 else None,
+            "processadores": processadores,
             "concluidos": concluidos,
             "perdas": perdas,
         },
@@ -341,16 +357,23 @@ def imprimir_veredito(resumo, algoritmo):
     print(f"  veredito: {resumo['veredito']} ({explicacao})")
 
 
-def imprimir_resumo(resumo, algoritmo):
-    """Utilização e veredito do teste, jobs concluídos e perdas de deadline."""
+def ocupacao(linha, horizonte):
+    """Fração do horizonte em que um processador ficou ocupado."""
+    return sum(fim - inicio for inicio, fim, _ in linha) / horizonte
+
+
+def imprimir_resumo(resumo, algoritmo, linha_do_tempo, horizonte):
+    """Utilização (e veredito, com 1 CPU), jobs concluídos e perdas de deadline."""
     print("Resumo:")
     print(f"  utilização U = ΣC/T = {formatar(resumo['utilizacao'])}")
-    if resumo["veredito"] is None:  # mais de um processador
-        por_cpu = formatar(resumo["utilizacao_por_processador"])
-        print(f"  utilização por processador: {por_cpu}")
-        print("  sem veredito: os testes de utilização só valem para 1 processador")
-    else:
+    if resumo["processadores"] == 1:
         imprimir_veredito(resumo, algoritmo)
+    else:
+        media = formatar(resumo["utilizacao_por_processador"])
+        print(f"  utilização por processador: U/{resumo['processadores']} = {media}")
+        for cpu, linha in enumerate(linha_do_tempo, start=1):
+            print(f"    CPU {cpu} ficou ocupada {formatar(ocupacao(linha, horizonte))} do tempo")
+        print("  sem veredito: os testes de utilização só valem para 1 processador")
     print(f"  jobs concluídos: {resumo['concluidos']}")
     print(f"  perdas de deadline: {len(resumo['perdas'])}")
     for tarefa, numero, deadline in resumo["perdas"]:
@@ -375,7 +398,7 @@ def main():
         resultado["linha_do_tempo"], horizonte, letras_das_tarefas(cenario["tasks"]), perdas
     )
     print()
-    imprimir_resumo(resultado["resumo"], algoritmo)
+    imprimir_resumo(resultado["resumo"], algoritmo, resultado["linha_do_tempo"], horizonte)
 
 
 if __name__ == "__main__":
