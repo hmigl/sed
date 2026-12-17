@@ -29,6 +29,26 @@ A saída tem três partes:
 
 Um cenário inválido gera uma mensagem de erro em português e código de saída 1.
 
+### Visualização em HTML
+
+```sh
+python3 simulador.py examples/comparacao.json --html comparacao.html
+```
+
+Gera um arquivo HTML só, que abre direto no navegador, sem servidor e sem internet. Ele
+mostra todos os algoritmos lado a lado para o mesmo cenário:
+
+- um Gantt por algoritmo, com as liberações (▲), os deadlines (▽), as paradas do laço (●)
+  e as perdas de deadline (!);
+- um cursor que anda só pelos instantes em que o laço parou, com os botões, as setas do
+  teclado ou um clique no Gantt;
+- em cada parada, os eventos do instante, o job em cada processador e a fila de prontos
+  na ordem de escolha, com a prioridade, o deadline e o restante de cada job;
+- o resumo de cada algoritmo.
+
+A simulação é toda feita em Python: o HTML só desenha e navega pelos dados que
+`simular()` devolveu.
+
 ## Modelo
 
 É o modelo dos slides da disciplina:

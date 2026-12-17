@@ -3,6 +3,7 @@
 Os valores esperados foram calculados à mão, unidade por unidade de tempo.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -421,6 +422,170 @@ class TestArquivosDeExemplo(unittest.TestCase):
                 [(0, 2, "τ2"), (10, 12, "τ1"), (12, 22, "τ3")],  # τ3/J2 termina em d=22
             ],
         )
+
+
+def job(tarefa, numero, prioridade, deadline, restante):
+    """Um job na fila de prontos de um passo."""
+    return {
+        "tarefa": tarefa, "numero": numero, "prioridade": prioridade,
+        "deadline": deadline, "restante": restante,
+    }
+
+
+def passo_em(resultado, t):
+    """O passo (retrato do escalonador) do instante t."""
+    return next(passo for passo in resultado["passos"] if passo["instante"] == t)
+
+
+class TestPassos(unittest.TestCase):
+    """O retrato do escalonador em cada instante em que o laço parou."""
+
+    def test_um_passo_por_instante(self):
+        resultado = simular(SLIDES, "edf")
+        self.assertEqual(
+            [passo["instante"] for passo in resultado["passos"]],
+            [0, 1, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 21],
+        )
+
+    def test_slides_edf_em_t0(self):
+        passo = passo_em(simular(SLIDES, "edf"), 0)
+        self.assertEqual(
+            passo["eventos"],
+            [(0, "liberação", "τ1", 1), (0, "liberação", "τ2", 1), (0, "início", "τ1", 1)],
+        )
+        # EDF: a prioridade é o deadline absoluto.
+        self.assertEqual(passo["prontos"], [job("τ1", 1, 3, 3, 1), job("τ2", 1, 7, 7, 3)])
+        self.assertEqual(passo["processadores"], [("τ1", 1)])
+
+    def test_slides_edf_em_t3_preempcao(self):
+        passo = passo_em(simular(SLIDES, "edf"), 3)
+        self.assertEqual(
+            passo["eventos"],
+            [(3, "liberação", "τ1", 2), (3, "preempção", "τ2", 1), (3, "início", "τ1", 2)],
+        )
+        # τ2/J1 rodou de 1 a 3: falta 1.
+        self.assertEqual(passo["prontos"], [job("τ1", 2, 6, 6, 1), job("τ2", 1, 7, 7, 1)])
+        self.assertEqual(passo["processadores"], [("τ1", 2)])
+
+    def test_slides_edf_em_t5_processador_ocioso(self):
+        passo = passo_em(simular(SLIDES, "edf"), 5)
+        self.assertEqual(passo["eventos"], [(5, "fim", "τ2", 1)])
+        self.assertEqual(passo["prontos"], [])
+        self.assertEqual(passo["processadores"], [None])
+
+    def test_parada_no_horizonte_nao_escolhe_nem_aloca(self):
+        passo = passo_em(simular(SLIDES, "edf"), 21)
+        self.assertEqual(passo, {"instante": 21, "eventos": [], "prontos": [], "processadores": []})
+
+    def test_comparacao_em_t5_rm_preempta_e_edf_nao(self):
+        cenario = {"tasks": [{"name": "τ1", "C": 2, "T": 5}, {"name": "τ2", "C": 4, "T": 7}]}
+
+        rm = passo_em(simular(cenario, "rm"), 5)
+        # RM: a prioridade é o período; τ2/J1 rodou de 2 a 5 e falta 1.
+        self.assertEqual(rm["prontos"], [job("τ1", 2, 5, 10, 2), job("τ2", 1, 7, 7, 1)])
+        self.assertEqual(rm["processadores"], [("τ1", 2)])
+
+        edf = passo_em(simular(cenario, "edf"), 5)
+        self.assertEqual(edf["prontos"], [job("τ2", 1, 7, 7, 1), job("τ1", 2, 10, 10, 2)])
+        self.assertEqual(edf["processadores"], [("τ2", 1)])
+
+    def test_dois_processadores_um_job_em_cada(self):
+        cenario = {
+            "processors": 2, "horizon": 9,
+            "tasks": [{"name": "τ1", "C": 2, "T": 3}, {"name": "τ2", "C": 2, "T": 3}],
+        }
+        passo = passo_em(simular(cenario, "edf"), 2)
+        self.assertEqual(passo["eventos"], [(2, "fim", "τ1", 1), (2, "fim", "τ2", 1)])
+        self.assertEqual(passo["processadores"], [None, None])
+        self.assertEqual(passo_em(simular(cenario, "edf"), 3)["processadores"], [("τ1", 2), ("τ2", 2)])
+
+
+class TestVisualizacaoHtml(unittest.TestCase):
+    """--html grava um HTML com EDF e RM lado a lado; os dados são os de simular()."""
+
+    PASTA = os.path.dirname(os.path.abspath(__file__))
+    INICIO_DADOS = '<script type="application/json" id="dados">'
+
+    def gerar(self, conteudo, *argumentos):
+        """Roda `simulador.py <cenario> --html <saida>` numa pasta temporária.
+
+        Devolve o processo e o texto do HTML (None se o arquivo não foi criado).
+        """
+        with tempfile.TemporaryDirectory() as pasta:
+            caminho = os.path.join(pasta, "cenario.json")
+            with open(caminho, "w", encoding="utf-8") as arquivo:
+                arquivo.write(conteudo)
+            saida = os.path.join(pasta, "saida.html")
+            argumentos = argumentos or ("--html", saida)
+            processo = subprocess.run(
+                [sys.executable, "simulador.py", caminho, *argumentos],
+                capture_output=True, text=True, cwd=self.PASTA,
+            )
+            html = None
+            if os.path.exists(saida):
+                with open(saida, encoding="utf-8") as arquivo:
+                    html = arquivo.read()
+            return processo, saida, html
+
+    def dados(self, html):
+        """O JSON embutido no bloco de dados do HTML."""
+        inicio = html.index(self.INICIO_DADOS) + len(self.INICIO_DADOS)
+        return json.loads(html[inicio:html.index("</script>", inicio)])
+
+    def test_grava_o_html_com_os_dados_de_simular(self):
+        cenario = {"tasks": [{"name": "τ1", "C": 2, "T": 5}, {"name": "τ2", "C": 4, "T": 7}]}
+        processo, saida, html = self.gerar(json.dumps(cenario))
+
+        self.assertEqual(processo.returncode, 0, processo.stderr)
+        self.assertIn(saida, processo.stdout)
+        dados = self.dados(html)
+        self.assertEqual(dados["cenario"], cenario)
+        self.assertEqual(list(dados["resultados"]), ["edf", "rm"])
+        for algoritmo in ("edf", "rm"):
+            with self.subTest(algoritmo=algoritmo):
+                # Tuplas viram listas no JSON: compara com o resultado já em JSON.
+                esperado = json.loads(json.dumps(simular(cenario, algoritmo)))
+                self.assertEqual(dados["resultados"][algoritmo], esperado)
+        # Calculado à mão: em t=5, o RM dá a CPU a τ1/J2 e o EDF mantém τ2/J1.
+        no_t5 = {
+            algoritmo: next(p for p in dados["resultados"][algoritmo]["passos"] if p["instante"] == 5)
+            for algoritmo in ("edf", "rm")
+        }
+        self.assertEqual(no_t5["rm"]["processadores"], [["τ1", 2]])
+        self.assertEqual(no_t5["edf"]["processadores"], [["τ2", 1]])
+
+    def test_nome_com_fechamento_de_script_nao_quebra_o_html(self):
+        nome = "</script><b>&"
+        processo, _, html = self.gerar(json.dumps({"tasks": [{"name": nome, "C": 1, "T": 2}]}))
+
+        self.assertEqual(processo.returncode, 0, processo.stderr)
+        self.assertEqual(html.count("</script>"), html.count("<script"))
+        self.assertEqual(self.dados(html)["cenario"]["tasks"][0]["name"], nome)
+
+    def test_cenario_invalido_nao_cria_o_arquivo(self):
+        processo, _, html = self.gerar('{"tasks": []}')
+
+        self.assertEqual(processo.returncode, 1)
+        self.assertNotIn("Traceback", processo.stderr)
+        self.assertIn("erro: 'tasks' deve ser uma lista", processo.stderr)
+        self.assertIsNone(html)
+
+    def test_argumentos_errados_mostram_o_uso(self):
+        for argumentos in (("--html",), ("edf", "--html", "x.html"), ("--htm", "x.html")):
+            with self.subTest(argumentos=argumentos):
+                processo, _, _ = self.gerar('{"tasks": [{"name": "τ1", "C": 1, "T": 3}]}', *argumentos)
+                self.assertEqual(processo.returncode, 1)
+                self.assertIn("uso:", processo.stdout + processo.stderr)
+                self.assertIn("--html", processo.stdout + processo.stderr)
+
+    def test_caminho_impossivel_de_gravar(self):
+        processo, _, _ = self.gerar(
+            '{"tasks": [{"name": "τ1", "C": 1, "T": 3}]}',
+            "--html", os.path.join(self.PASTA, "pasta-que-nao-existe", "saida.html"),
+        )
+        self.assertEqual(processo.returncode, 1)
+        self.assertNotIn("Traceback", processo.stderr)
+        self.assertIn("não foi possível gravar", processo.stderr)
 
 
 if __name__ == "__main__":
