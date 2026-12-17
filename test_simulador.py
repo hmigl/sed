@@ -97,7 +97,7 @@ class TestCenarioDeComparacao(unittest.TestCase):
         self.assertEqual(resumo["perdas"], [("τ2", 1, 7)])
         self.assertEqual(resumo["concluidos"], 12)
 
-    def test_rm_job_atrasado_continua_e_o_proximo_e_liberado_normalmente(self):
+    def test_rm_job_atrasado_continua_ate_o_fim_e_o_proximo_e_liberado_normalmente(self):
         eventos = simular(COMPARACAO, "rm")["eventos"]
 
         perto_da_perda = [e for e in eventos if e[0] in (7, 8)]
@@ -107,8 +107,8 @@ class TestCenarioDeComparacao(unittest.TestCase):
                 (7, "fim", "τ1", 2),
                 (7, "perda de deadline", "τ2", 1),
                 (7, "liberação", "τ2", 2),  # o período continua valendo
-                (7, "início", "τ2", 1),  # mesmo prioridade: J1 foi liberado antes
-                (8, "fim (atraso de 1)", "τ2", 1),
+                (7, "início", "τ2", 1),  # mesma prioridade: J1 foi liberado antes
+                (8, "fim", "τ2", 1),  # termina 1 depois do deadline
                 (8, "início", "τ2", 2),
             ],
         )

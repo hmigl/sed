@@ -167,9 +167,7 @@ def simular(cenario, algoritmo):
 
         # 4. Se o job terminou, ele sai da fila de prontos e libera o processador.
         if rodando is not None and rodando["restante"] == 0:
-            atraso = t - rodando["deadline"]
-            tipo = f"fim (atraso de {atraso})" if atraso > 0 else "fim"
-            registrar_evento(eventos, t, tipo, rodando)
+            registrar_evento(eventos, t, "fim", rodando)
             prontos.remove(rodando)
             rodando = None
             concluidos += 1
@@ -195,10 +193,17 @@ def ler_cenario(caminho):
         return json.load(arquivo)
 
 
-def imprimir_log(eventos):
-    """Uma linha por evento, por exemplo: t=7 liberação τ2/J2."""
+def imprimir_log(eventos, perdas):
+    """Uma linha por evento, por exemplo: t=7 liberação τ2/J2.
+
+    O fim de um job que perdeu o deadline mostra também o atraso.
+    """
+    deadline_perdido = {(tarefa, numero): d for tarefa, numero, d in perdas}
     for t, tipo, tarefa, numero in eventos:
-        print(f"t={t} {tipo} {tarefa}/J{numero}")
+        linha = f"t={t} {tipo} {tarefa}/J{numero}"
+        if tipo == "fim" and (tarefa, numero) in deadline_perdido:
+            linha += f" (atraso de {t - deadline_perdido[(tarefa, numero)]})"
+        print(linha)
 
 
 def main():
@@ -208,7 +213,7 @@ def main():
     caminho, algoritmo = sys.argv[1], sys.argv[2]
 
     resultado = simular(ler_cenario(caminho), algoritmo)
-    imprimir_log(resultado["eventos"])
+    imprimir_log(resultado["eventos"], resultado["resumo"]["perdas"])
 
 
 if __name__ == "__main__":
