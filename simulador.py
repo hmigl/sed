@@ -25,8 +25,14 @@ def prioridade_edf(job):
     return job["deadline"]
 
 
+def prioridade_rm(job):
+    """RM (Rate Monotonic): ganha a tarefa de menor período (prioridade fixa)."""
+    return job["periodo"]
+
+
 ALGORITMOS = {
     "edf": prioridade_edf,
+    "rm": prioridade_rm,
 }
 
 
@@ -51,20 +57,37 @@ def liberar_jobs(t, tarefas, proxima_liberacao, prontos, eventos):
             job = {
                 "tarefa": tarefa["name"],
                 "numero": t // tarefa["T"] + 1,  # J1, J2, ...
+                "periodo": tarefa["T"],
                 "liberacao": t,
                 "deadline": t + tarefa["T"],  # deadline implícito: D = T
                 "restante": tarefa["C"],  # quanto falta executar
+                "perdeu": False,  # já perdeu o deadline?
             }
             prontos.append(job)
             registrar_evento(eventos, t, "liberação", job)
             proxima_liberacao[tarefa["name"]] = t + tarefa["T"]
 
 
+def verificar_deadlines(t, prontos, perdas, eventos):
+    """Registra a perda de todo job que chegou ao deadline sem terminar.
+
+    O job atrasado NÃO é descartado: continua na fila até terminar.
+    """
+    for job in prontos:
+        if job["deadline"] <= t and not job["perdeu"]:
+            job["perdeu"] = True
+            perdas.append((job["tarefa"], job["numero"], job["deadline"]))
+            registrar_evento(eventos, t, "perda de deadline", job)
+
+
 def escolher_job(prontos, prioridade):
-    """O job pronto de maior prioridade (menor valor), ou None se não há nenhum."""
+    """O job pronto de maior prioridade (menor valor), ou None se não há nenhum.
+
+    Empate de prioridade: ganha quem foi liberado antes e, depois, o menor nome.
+    """
     if not prontos:
         return None
-    return min(prontos, key=prioridade)
+    return min(prontos, key=lambda job: (prioridade(job), job["liberacao"], job["tarefa"]))
 
 
 def trocar_job(t, rodando, escolhido, eventos):
@@ -119,9 +142,13 @@ def simular(cenario, algoritmo):
     eventos = []
     linha = []  # linha do tempo do processador
     concluidos = 0
+    perdas = []  # (tarefa, número do job, deadline)
     instantes = [0]  # onde o laço parou: prova de que o tempo salta
 
     while t < horizonte:
+        # 0. Quem chegou ao deadline sem terminar perdeu o deadline.
+        verificar_deadlines(t, prontos, perdas, eventos)
+
         # 1. Novos jobs chegam no instante t.
         liberar_jobs(t, tarefas, proxima_liberacao, prontos, eventos)
 
@@ -145,11 +172,14 @@ def simular(cenario, algoritmo):
             rodando = None
             concluidos += 1
 
+    # No fim do horizonte, confere quem ficou pendente no último instante.
+    verificar_deadlines(t, prontos, perdas, eventos)
+
     return {
         "eventos": eventos,
         "instantes": instantes,
         "linha_do_tempo": [linha],
-        "resumo": {"concluidos": concluidos, "perdas": []},
+        "resumo": {"concluidos": concluidos, "perdas": perdas},
     }
 
 
@@ -163,10 +193,17 @@ def ler_cenario(caminho):
         return json.load(arquivo)
 
 
-def imprimir_log(eventos):
-    """Uma linha por evento, por exemplo: t=7 liberação τ2/J2."""
+def imprimir_log(eventos, perdas):
+    """Uma linha por evento, por exemplo: t=7 liberação τ2/J2.
+
+    O fim de um job que perdeu o deadline mostra também o atraso.
+    """
+    deadline_perdido = {(tarefa, numero): d for tarefa, numero, d in perdas}
     for t, tipo, tarefa, numero in eventos:
-        print(f"t={t} {tipo} {tarefa}/J{numero}")
+        linha = f"t={t} {tipo} {tarefa}/J{numero}"
+        if tipo == "fim" and (tarefa, numero) in deadline_perdido:
+            linha += f" (atraso de {t - deadline_perdido[(tarefa, numero)]})"
+        print(linha)
 
 
 def main():
@@ -176,7 +213,7 @@ def main():
     caminho, algoritmo = sys.argv[1], sys.argv[2]
 
     resultado = simular(ler_cenario(caminho), algoritmo)
-    imprimir_log(resultado["eventos"])
+    imprimir_log(resultado["eventos"], resultado["resumo"]["perdas"])
 
 
 if __name__ == "__main__":

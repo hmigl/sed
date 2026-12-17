@@ -64,8 +64,65 @@ class TestExemploDosSlides(unittest.TestCase):
 
         # Em 21 unidades: 7 jobs de τ1 e 3 de τ2.
         self.assertEqual(resumo["concluidos"], 10)
-        # Ainda não prova nada: a detecção de perdas chega na issue #3.
         self.assertEqual(resumo["perdas"], [])
+
+    def test_rm_tambem_cumpre_todos_os_deadlines(self):
+        resultado = simular(SLIDES, "rm")
+
+        # τ1 tem o menor período, então ganha de τ2 em todo conflito,
+        # como no EDF: a linha do tempo é a mesma.
+        self.assertEqual(
+            resultado["linha_do_tempo"], simular(SLIDES, "edf")["linha_do_tempo"]
+        )
+        self.assertEqual(resultado["resumo"]["concluidos"], 10)
+        self.assertEqual(resultado["resumo"]["perdas"], [])
+
+
+# Cenário de comparação: τ1:(2,5) e τ2:(4,7), 1 processador, U = 0,97.
+COMPARACAO = {"tasks": [{"name": "τ1", "C": 2, "T": 5}, {"name": "τ2", "C": 4, "T": 7}]}
+
+
+class TestCenarioDeComparacao(unittest.TestCase):
+    def test_edf_cumpre_todos_os_deadlines(self):
+        resumo = simular(COMPARACAO, "edf")["resumo"]
+
+        # Em 35 unidades: 7 jobs de τ1 e 5 de τ2.
+        self.assertEqual(resumo["concluidos"], 12)
+        self.assertEqual(resumo["perdas"], [])
+
+    def test_rm_perde_o_deadline_do_primeiro_job_de_t2(self):
+        resumo = simular(COMPARACAO, "rm")["resumo"]
+
+        # τ1 roda 0-2 e 5-7; τ2/J1 só consegue 2-5 e ainda deve 1 em t=7.
+        self.assertEqual(resumo["perdas"], [("τ2", 1, 7)])
+        self.assertEqual(resumo["concluidos"], 12)
+
+    def test_rm_job_atrasado_continua_ate_o_fim_e_o_proximo_e_liberado_normalmente(self):
+        eventos = simular(COMPARACAO, "rm")["eventos"]
+
+        perto_da_perda = [e for e in eventos if e[0] in (7, 8)]
+        self.assertEqual(
+            perto_da_perda,
+            [
+                (7, "fim", "τ1", 2),
+                (7, "perda de deadline", "τ2", 1),
+                (7, "liberação", "τ2", 2),  # o período continua valendo
+                (7, "início", "τ2", 1),  # mesma prioridade: J1 foi liberado antes
+                (8, "fim", "τ2", 1),  # termina 1 depois do deadline
+                (8, "início", "τ2", 2),
+            ],
+        )
+
+
+class TestDesempate(unittest.TestCase):
+    # Mesma prioridade e mesma liberação: decide o nome, não a ordem no arquivo.
+    EMPATE = {"tasks": [{"name": "B", "C": 1, "T": 2}, {"name": "A", "C": 1, "T": 2}]}
+
+    def test_empate_e_resolvido_pelo_nome_no_edf_e_no_rm(self):
+        for algoritmo in ("edf", "rm"):
+            with self.subTest(algoritmo=algoritmo):
+                linha = simular(self.EMPATE, algoritmo)["linha_do_tempo"][0]
+                self.assertEqual(linha, [(0, 1, "A"), (1, 2, "B")])
 
 
 if __name__ == "__main__":
