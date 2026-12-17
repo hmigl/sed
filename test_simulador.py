@@ -387,7 +387,6 @@ class TestLinhaDeComando(unittest.TestCase):
         self.assertIn("t=0 liberação τ1/J1", processo.stdout)
 
 
-
 class TestArquivosDeExemplo(unittest.TestCase):
     """Os resultados que o README promete para cada arquivo em examples/."""
 
@@ -409,6 +408,19 @@ class TestArquivosDeExemplo(unittest.TestCase):
                     resumo = simular(cenario, algoritmo)["resumo"]
                     self.assertEqual(resumo["concluidos"], concluidos)
                     self.assertEqual(resumo["perdas"], perdas)
+
+    def test_dhall_edf_atrasa_a_tarefa_pesada(self):
+        caminho = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", "dhall.json")
+        resultado = simular(ler_cenario(caminho), "edf")
+
+        self.assertEqual(
+            resultado["linha_do_tempo"],
+            [
+                # τ1 e τ2 (d=10) ganham de τ3 (d=11) em t=0: τ3 só começa em t=2.
+                [(0, 2, "τ1"), (2, 12, "τ3"), (12, 14, "τ2"), (20, 22, "τ1")],
+                [(0, 2, "τ2"), (10, 12, "τ1"), (12, 22, "τ3")],  # τ3/J2 termina em d=22
+            ],
+        )
 
 
 if __name__ == "__main__":

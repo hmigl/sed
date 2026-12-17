@@ -75,22 +75,23 @@ dicionário `ALGORITMOS`. O laço de eventos não muda.
 
 | Campo        | Obrigatório | Significado                                              |
 |--------------|-------------|----------------------------------------------------------|
-| `tasks`      | sim         | lista de tarefas `{name, C, T}`, com nomes únicos e 1 ≤ C ≤ T |
-| `processors` | não         | número de processadores (padrão: 1)                      |
-| `horizon`    | não         | até onde simular (padrão: o hiperperíodo, MMC dos T; máximo 10 000) |
+| `tasks`      | sim         | lista não vazia de tarefas `{name, C, T}`: `name` é um texto não vazio e único; C e T são inteiros com 1 ≤ C ≤ T |
+| `processors` | não         | número de processadores, inteiro positivo (padrão: 1)    |
+| `horizon`    | não         | até onde simular, inteiro positivo (padrão: o hiperperíodo, MMC dos T; máximo 10 000) |
 
 O algoritmo é escolhido na linha de comando, não no arquivo.
 
 ## Resultados esperados
 
-O teste `TestArquivosDeExemplo` confere estes resultados.
+O teste `TestArquivosDeExemplo` lê cada arquivo e confere os jobs concluídos e as perdas de
+cada linha da tabela. As linhas do tempo de cada caso são conferidas nos outros testes.
 
 | Cenário (`examples/`)    | Tarefas                       | CPUs | U    | EDF                | RM                         |
 |--------------------------|-------------------------------|------|------|--------------------|----------------------------|
 | `slides.json`            | τ1:(1,3), τ2:(3,7)            | 1    | 0,76 | 10 jobs, 0 perdas  | 10 jobs, 0 perdas          |
 | `comparacao.json`        | τ1:(2,5), τ2:(4,7)            | 1    | 0,97 | 12 jobs, 0 perdas  | 12 jobs, 1 perda (τ2/J1 em t=7) |
 | `dois_processadores.json`| τ1:(2,3), τ2:(2,3), até t=9   | 2    | 1,33 | 6 jobs, 0 perdas   | 6 jobs, 0 perdas           |
-| `dhall.json`             | τ1:(2,10), τ2:(2,10), τ3:(10,11), até t=22 | 2 | 1,31 | 7 jobs, 1 perda (τ3/J1 em t=11) | 7 jobs, 2 perdas (τ3/J1 em t=11, τ3/J2 em t=22) |
+| `dhall.json`             | τ1:(2,10), τ2:(2,10), τ3:(10,11), até t=22 | 2 | 1,31 | 7 jobs, 1 perda    | 7 jobs, 2 perdas           |
 
 - **`slides.json`:** é o exemplo dos slides. Os dois algoritmos geram o mesmo
   escalonamento, e os dois passam no teste de utilização (U = 0,76; limite do RM = 0,83).
@@ -99,9 +100,14 @@ O teste `TestArquivosDeExemplo` confere estes resultados.
   "inconclusivo" (U = 0,97 > 0,83), e a simulação mostra que há perda.
 - **`dois_processadores.json`:** U = 1,33 não caberia em 1 CPU. Em 2 CPUs, cada tarefa
   fica numa delas.
-- **`dhall.json`:** é o efeito Dhall. Cada CPU tem U/2 = 0,65, e mesmo assim o EDF global
-  perde um deadline. Em t=0, τ1 e τ2 (deadline 10) ganham de τ3 (deadline 11) e ocupam as
-  duas CPUs. τ3 só começa em t=2 e não cabe mais até t=11.
+- **`dhall.json`:** é o efeito Dhall. A carga média por CPU é U/2 = 0,65, e mesmo assim os
+  dois algoritmos perdem deadlines.
+  - **EDF:** em t=0, τ1 e τ2 (deadline 10) ganham de τ3 (deadline 11) e ocupam as duas
+    CPUs. τ3 só começa em t=2, perde o deadline em t=11 e termina em t=12.
+  - **RM:** τ1 e τ2 (período 10) sempre ganham de τ3 (período 11). Eles preemptam τ3 em
+    t=10 e t=20, e τ3/J1 e τ3/J2 perdem o deadline em t=11 e t=22.
+  - **Jobs da mesma tarefa em paralelo:** no RM, de t=12 a t=14, o job atrasado τ3/J1 e
+    o job seguinte τ3/J2 rodam ao mesmo tempo, um em cada CPU.
 
 ## Testes
 

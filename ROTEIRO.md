@@ -22,7 +22,7 @@
 
 **4. Avanço de evento em evento.**
 - O tempo não anda de 1 em 1. Ele **salta** para o próximo evento, que é a próxima
-  liberação ou o fim do job que termina primeiro (`proximo_instante`).
+  liberação, o fim do job que termina primeiro ou o horizonte (`proximo_instante`).
 - No log do slides.json não há t=2 nem t=8, porque nada acontece nesses instantes.
 - O laço faz o mesmo a cada passo:
   1. registra quem perdeu o deadline;
@@ -48,5 +48,5 @@
   - em t=0, τ1 e τ2 (deadline 10) ocupam as duas CPUs, porque τ3 (deadline 11) é menos
     urgente;
   - τ3 precisa de 10 unidades e só começa em t=2, então perde o deadline em t=11.
-  - Isso é o **efeito Dhall**: tarefas leves e urgentes atrasam uma tarefa pesada. Por isso
-    o resumo não dá veredito com mais de 1 CPU.
+  - Isso é o **efeito Dhall**: tarefas leves e urgentes atrasam uma tarefa pesada. Os testes
+    de utilização só valem para 1 CPU, e por isso o resumo não dá veredito com mais de uma.
