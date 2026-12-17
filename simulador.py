@@ -74,6 +74,56 @@ def veredito(u, limite):
 
 
 # ---------------------------------------------------------------------------
+# Validação: um cenário inválido vira uma mensagem clara, não um traceback.
+# ---------------------------------------------------------------------------
+
+class CenarioInvalido(Exception):
+    """Erro no cenário ou no algoritmo, com mensagem em português."""
+
+
+def inteiro_positivo(valor):
+    """True para 1, 2, 3, ... (bool conta como int em Python, então é barrado)."""
+    return isinstance(valor, int) and not isinstance(valor, bool) and valor > 0
+
+
+def validar(cenario, algoritmo):
+    """Confere o cenário e o algoritmo antes de simular."""
+    if algoritmo not in ALGORITMOS:
+        disponiveis = ", ".join(ALGORITMOS)
+        raise CenarioInvalido(
+            f"algoritmo desconhecido: '{algoritmo}' (disponíveis: {disponiveis})"
+        )
+    if not isinstance(cenario, dict) or "tasks" not in cenario:
+        raise CenarioInvalido("falta o campo 'tasks' (a lista de tarefas)")
+    tarefas = cenario["tasks"]
+    if not isinstance(tarefas, list) or not tarefas:
+        raise CenarioInvalido("'tasks' deve ser uma lista com pelo menos uma tarefa")
+    for i, tarefa in enumerate(tarefas, start=1):
+        validar_tarefa(i, tarefa)
+    for campo in ("processors", "horizon"):
+        if campo in cenario and not inteiro_positivo(cenario[campo]):
+            raise CenarioInvalido(f"'{campo}' deve ser um inteiro positivo")
+
+
+def validar_tarefa(i, tarefa):
+    """Confere a i-ésima tarefa (contando de 1, como o usuário conta)."""
+    if not isinstance(tarefa, dict):
+        raise CenarioInvalido(f"tarefa {i}: deve ser um objeto com name, C e T")
+    nome = f"tarefa {i} ({tarefa['name']})" if "name" in tarefa else f"tarefa {i}"
+    for campo in ("name", "C", "T"):
+        if campo not in tarefa:
+            raise CenarioInvalido(f"{nome}: falta o campo '{campo}'")
+    for campo in ("C", "T"):
+        if not inteiro_positivo(tarefa[campo]):
+            raise CenarioInvalido(f"{nome}: '{campo}' deve ser um inteiro positivo")
+    if tarefa["C"] > tarefa["T"]:
+        raise CenarioInvalido(
+            f"{nome}: C = {tarefa['C']} é maior que T = {tarefa['T']}"
+            " (o job não cabe no próprio período)"
+        )
+
+
+# ---------------------------------------------------------------------------
 # Simulação
 # ---------------------------------------------------------------------------
 
@@ -207,6 +257,7 @@ def simular(cenario, algoritmo):
       - "resumo": utilização (total e por processador), limite e veredito do
         teste de utilização (só com 1 processador), jobs concluídos e perdas.
     """
+    validar(cenario, algoritmo)
     prioridade = ALGORITMOS[algoritmo]
     tarefas = cenario["tasks"]
     horizonte = cenario.get("horizon", hiperperiodo(tarefas))
@@ -274,8 +325,17 @@ def simular(cenario, algoritmo):
 
 def ler_cenario(caminho):
     """Lê o cenário (processadores, horizonte e tarefas) de um arquivo JSON."""
-    with open(caminho, encoding="utf-8") as arquivo:
-        return json.load(arquivo)
+    try:
+        with open(caminho, encoding="utf-8") as arquivo:
+            return json.load(arquivo)
+    except FileNotFoundError:
+        raise CenarioInvalido(f"arquivo '{caminho}' não encontrado")
+    except json.JSONDecodeError as erro:
+        raise CenarioInvalido(
+            f"'{caminho}' não é um JSON válido (linha {erro.lineno}, coluna {erro.colno})"
+        )
+    except (OSError, UnicodeDecodeError):
+        raise CenarioInvalido(f"não foi possível ler o arquivo '{caminho}'")
 
 
 def imprimir_log(eventos, perdas):
@@ -386,8 +446,12 @@ def main():
         sys.exit(1)
     caminho, algoritmo = sys.argv[1], sys.argv[2]
 
-    cenario = ler_cenario(caminho)
-    resultado = simular(cenario, algoritmo)
+    try:
+        cenario = ler_cenario(caminho)
+        resultado = simular(cenario, algoritmo)
+    except CenarioInvalido as erro:
+        print(f"erro: {erro}", file=sys.stderr)
+        sys.exit(1)
     perdas = resultado["resumo"]["perdas"]
     horizonte = resultado["horizonte"]
 
