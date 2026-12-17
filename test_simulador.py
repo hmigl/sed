@@ -164,5 +164,117 @@ class TestVereditoDeUtilizacao(unittest.TestCase):
                 self.assertEqual(resumo["veredito"], "não escalonável")
 
 
+# Dois processadores: τ1:(2,3) e τ2:(2,3). U = 1,33 não cabe em 1 CPU.
+DOIS_PROCESSADORES = {
+    "processors": 2,
+    "tasks": [{"name": "τ1", "C": 2, "T": 3}, {"name": "τ2", "C": 2, "T": 3}],
+}
+
+
+# τ1:(1,2), τ2:(1,2), τ3:(2,4) em 2 CPUs: uma fila só para os dois processadores.
+TRES_TAREFAS_DUAS_CPUS = {
+    "processors": 2,
+    "tasks": [
+        {"name": "τ1", "C": 1, "T": 2},
+        {"name": "τ2", "C": 1, "T": 2},
+        {"name": "τ3", "C": 2, "T": 4},
+    ],
+}
+
+# τ1:(1,2), τ2:(3,3), τ3:(2,6) em 2 CPUs: τ3 é preemptado e volta em outra CPU.
+MIGRACAO = {
+    "processors": 2,
+    "tasks": [
+        {"name": "τ1", "C": 1, "T": 2},
+        {"name": "τ2", "C": 3, "T": 3},
+        {"name": "τ3", "C": 2, "T": 6},
+    ],
+}
+
+
+class TestMultiprocessador(unittest.TestCase):
+    def test_com_dois_processadores_ninguem_perde_deadline(self):
+        for algoritmo in ("edf", "rm"):
+            with self.subTest(algoritmo=algoritmo):
+                resultado = simular(DOIS_PROCESSADORES, algoritmo)
+
+                self.assertEqual(
+                    resultado["linha_do_tempo"], [[(0, 2, "τ1")], [(0, 2, "τ2")]]
+                )
+                self.assertEqual(resultado["resumo"]["concluidos"], 2)
+                self.assertEqual(resultado["resumo"]["perdas"], [])
+
+    def test_edf_global_roda_os_dois_mais_prioritarios(self):
+        resultado = simular(TRES_TAREFAS_DUAS_CPUS, "edf")
+
+        # t=2: τ1, τ2 e τ3 têm deadline 4; τ3 (liberado antes) segue na CPU 1
+        # e τ1/J2 entra na CPU livre, a 2.
+        self.assertEqual(
+            resultado["linha_do_tempo"],
+            [
+                [(0, 1, "τ1"), (1, 3, "τ3"), (3, 4, "τ2")],
+                [(0, 1, "τ2"), (2, 3, "τ1")],
+            ],
+        )
+        # τ3 continua rodando em t=2: não há novo "início" para ele.
+        self.assertEqual(
+            [e for e in resultado["eventos"] if e[0] == 2],
+            [
+                (2, "liberação", "τ1", 2),
+                (2, "liberação", "τ2", 2),
+                (2, "início", "τ1", 2),
+            ],
+        )
+        self.assertEqual(resultado["resumo"]["perdas"], [])
+
+    def test_rm_global_preempta_a_tarefa_de_maior_periodo(self):
+        resultado = simular(TRES_TAREFAS_DUAS_CPUS, "rm")
+
+        # t=2: τ1 e τ2 (período 2) voltam e tiram τ3 (período 4) da CPU 1.
+        self.assertEqual(
+            resultado["linha_do_tempo"],
+            [
+                [(0, 1, "τ1"), (1, 2, "τ3"), (2, 3, "τ1"), (3, 4, "τ3")],
+                [(0, 1, "τ2"), (2, 3, "τ2")],
+            ],
+        )
+        self.assertIn((2, "preempção", "τ3", 1), resultado["eventos"])
+        self.assertEqual(resultado["resumo"]["perdas"], [])
+
+    def test_rm_job_preemptado_volta_em_outro_processador(self):
+        resultado = simular(MIGRACAO, "rm")
+
+        # τ3/J1 roda na CPU 1 (1-2), é preemptado por τ1/J2 em t=2
+        # e volta em t=3 na CPU 2, que ficou livre: migração sem custo.
+        self.assertEqual(
+            resultado["linha_do_tempo"],
+            [
+                [(0, 1, "τ1"), (1, 2, "τ3"), (2, 3, "τ1"), (3, 6, "τ2")],
+                [(0, 3, "τ2"), (3, 4, "τ3"), (4, 5, "τ1")],
+            ],
+        )
+        self.assertIn((2, "preempção", "τ3", 1), resultado["eventos"])
+        self.assertIn((3, "início", "τ3", 1), resultado["eventos"])
+        self.assertEqual(resultado["resumo"]["perdas"], [])
+
+    def test_com_mais_de_um_processador_o_resumo_nao_da_veredito(self):
+        resumo = simular(DOIS_PROCESSADORES, "edf")["resumo"]
+
+        # Os testes de utilização (U ≤ 1, Liu-Layland) só valem para 1 CPU.
+        self.assertIsNone(resumo["limite"])
+        self.assertIsNone(resumo["veredito"])
+        # U = 2/3 + 2/3 = 1,33, dividido por 2 processadores = 0,67.
+        self.assertAlmostEqual(resumo["utilizacao_por_processador"], 0.6667, places=4)
+
+    def test_um_processador_explicito_da_o_mesmo_resultado_que_o_padrao(self):
+        for nome, cenario in (("slides", SLIDES), ("comparação", COMPARACAO)):
+            for algoritmo in ("edf", "rm"):
+                with self.subTest(cenario=nome, algoritmo=algoritmo):
+                    explicito = dict(cenario, processors=1)
+                    self.assertEqual(
+                        simular(explicito, algoritmo), simular(cenario, algoritmo)
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()
