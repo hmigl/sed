@@ -66,6 +66,12 @@ class TestExemploDosSlides(unittest.TestCase):
         self.assertEqual(resumo["concluidos"], 10)
         self.assertEqual(resumo["perdas"], [])
 
+    def test_resumo_traz_a_utilizacao(self):
+        resumo = simular(SLIDES, "edf")["resumo"]
+
+        # U = 1/3 + 3/7 = 0,7619...
+        self.assertAlmostEqual(resumo["utilizacao"], 0.7619, places=4)
+
     def test_rm_tambem_cumpre_todos_os_deadlines(self):
         resultado = simular(SLIDES, "rm")
 
@@ -89,6 +95,8 @@ class TestCenarioDeComparacao(unittest.TestCase):
         # Em 35 unidades: 7 jobs de τ1 e 5 de τ2.
         self.assertEqual(resumo["concluidos"], 12)
         self.assertEqual(resumo["perdas"], [])
+        # U = 2/5 + 4/7 = 0,9714...: cabe em 1 CPU, mas RM não dá conta.
+        self.assertAlmostEqual(resumo["utilizacao"], 0.9714, places=4)
 
     def test_rm_perde_o_deadline_do_primeiro_job_de_t2(self):
         resumo = simular(COMPARACAO, "rm")["resumo"]

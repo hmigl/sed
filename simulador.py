@@ -40,6 +40,11 @@ ALGORITMOS = {
 # Simulação
 # ---------------------------------------------------------------------------
 
+def utilizacao(tarefas):
+    """U = soma de C/T: a fração do processador que as tarefas pedem."""
+    return sum(tarefa["C"] / tarefa["T"] for tarefa in tarefas)
+
+
 def hiperperiodo(tarefas):
     """MMC dos períodos: depois dele, o escalonamento se repete."""
     return math.lcm(*(tarefa["T"] for tarefa in tarefas))
@@ -129,7 +134,7 @@ def simular(cenario, algoritmo):
       - "eventos": lista de (instante, tipo, tarefa, número do job);
       - "instantes": os instantes em que o laço parou (só onde há evento);
       - "linha_do_tempo": por processador, a lista de (início, fim, tarefa);
-      - "resumo": jobs concluídos e perdas de deadline.
+      - "resumo": utilização, jobs concluídos e perdas de deadline.
     """
     prioridade = ALGORITMOS[algoritmo]
     tarefas = cenario["tasks"]
@@ -179,7 +184,11 @@ def simular(cenario, algoritmo):
         "eventos": eventos,
         "instantes": instantes,
         "linha_do_tempo": [linha],
-        "resumo": {"concluidos": concluidos, "perdas": perdas},
+        "resumo": {
+            "utilizacao": utilizacao(tarefas),
+            "concluidos": concluidos,
+            "perdas": perdas,
+        },
     }
 
 
@@ -206,14 +215,79 @@ def imprimir_log(eventos, perdas):
         print(linha)
 
 
+MARGEM = " " * len("CPU 1 | ")  # recuo para alinhar régua e perdas com o Gantt
+
+
+def letras_das_tarefas(tarefas):
+    """Dá uma letra a cada tarefa, na ordem do cenário: A, B, C, ..."""
+    return {tarefa["name"]: chr(ord("A") + i) for i, tarefa in enumerate(tarefas)}
+
+
+def regua(horizonte):
+    """Duas linhas: um traço a cada 5 unidades e o instante embaixo dele."""
+    tracos = [" "] * (horizonte + 1)
+    numeros = [" "] * (horizonte + 3)
+    for t in range(0, horizonte + 1, 5):
+        tracos[t] = "|"
+        for i, digito in enumerate(str(t)):
+            numeros[t + i] = digito
+    return "".join(tracos).rstrip(), "".join(numeros).rstrip()
+
+
+def imprimir_gantt(linha_do_tempo, horizonte, letras, perdas):
+    """Uma linha por processador; cada caractere é 1 unidade de tempo."""
+    print("Gantt (cada caractere = 1 unidade de tempo):")
+    for cpu, linha in enumerate(linha_do_tempo, start=1):
+        celulas = ["."] * horizonte  # "." = processador ocioso
+        for inicio, fim, tarefa in linha:
+            for unidade in range(inicio, fim):
+                celulas[unidade] = letras[tarefa]
+        print(f"CPU {cpu} | " + "".join(celulas))
+
+    tracos, numeros = regua(horizonte)
+    print(MARGEM + tracos)
+    print(MARGEM + numeros)
+
+    if perdas:  # um "!" no instante de cada deadline perdido
+        marcas = [" "] * (horizonte + 1)
+        for _, _, deadline in perdas:
+            marcas[deadline] = "!"
+        print("perdas".ljust(len(MARGEM)) + "".join(marcas).rstrip())
+
+    legenda = ", ".join(f"{letra} = {nome}" for nome, letra in letras.items())
+    print(f"Legenda: {legenda}, . = ocioso")
+
+
+def imprimir_resumo(resumo):
+    """Utilização, jobs concluídos e perdas de deadline."""
+    u = f"{resumo['utilizacao']:.2f}".replace(".", ",")
+    print("Resumo:")
+    print(f"  utilização U = ΣC/T = {u}")
+    print(f"  jobs concluídos: {resumo['concluidos']}")
+    print(f"  perdas de deadline: {len(resumo['perdas'])}")
+    for tarefa, numero, deadline in resumo["perdas"]:
+        print(f"    {tarefa}/J{numero} não terminou até o deadline t={deadline}")
+
+
 def main():
     if len(sys.argv) != 3:
         print("uso: python3 simulador.py <cenario.json> <" + "|".join(ALGORITMOS) + ">")
         sys.exit(1)
     caminho, algoritmo = sys.argv[1], sys.argv[2]
 
-    resultado = simular(ler_cenario(caminho), algoritmo)
-    imprimir_log(resultado["eventos"], resultado["resumo"]["perdas"])
+    cenario = ler_cenario(caminho)
+    resultado = simular(cenario, algoritmo)
+    perdas = resultado["resumo"]["perdas"]
+    horizonte = resultado["instantes"][-1]  # o laço para no fim do horizonte
+
+    print(f"Log de eventos ({algoritmo.upper()}):")
+    imprimir_log(resultado["eventos"], perdas)
+    print()
+    imprimir_gantt(
+        resultado["linha_do_tempo"], horizonte, letras_das_tarefas(cenario["tasks"]), perdas
+    )
+    print()
+    imprimir_resumo(resultado["resumo"])
 
 
 if __name__ == "__main__":
