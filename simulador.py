@@ -38,6 +38,38 @@ ALGORITMOS = {
 
 
 # ---------------------------------------------------------------------------
+# Teste de utilização (só vale para 1 processador): se U ≤ limite, o
+# algoritmo garante todos os deadlines. Cada algoritmo tem o seu limite.
+# ---------------------------------------------------------------------------
+
+def limite_edf(n):
+    """EDF: escalonável se e somente se U ≤ 1."""
+    return 1
+
+
+def limite_rm(n):
+    """RM: limite de Liu-Layland, n(2^(1/n) - 1). Acima dele, o teste não decide."""
+    return n * (2 ** (1 / n) - 1)
+
+
+LIMITES = {
+    "edf": limite_edf,
+    "rm": limite_rm,
+}
+
+
+def veredito(u, limite):
+    """Compara a utilização com o limite do algoritmo."""
+    if u > 1 + 1e-9:
+        return "não escalonável"  # pede mais que 100% do processador
+    if limite is None:
+        return "sem teste"  # algoritmo sem teste de utilização cadastrado
+    if u <= limite + 1e-9:
+        return "escalonável"
+    return "inconclusivo"  # entre o limite e 1: só a simulação responde
+
+
+# ---------------------------------------------------------------------------
 # Simulação
 # ---------------------------------------------------------------------------
 
@@ -136,7 +168,8 @@ def simular(cenario, algoritmo):
       - "instantes": os instantes em que o laço parou (só onde há evento);
       - "horizonte": até onde a simulação foi (padrão: o hiperperíodo);
       - "linha_do_tempo": por processador, a lista de (início, fim, tarefa);
-      - "resumo": utilização, jobs concluídos e perdas de deadline.
+      - "resumo": utilização, limite e veredito do teste de utilização,
+        jobs concluídos e perdas de deadline.
     """
     prioridade = ALGORITMOS[algoritmo]
     tarefas = cenario["tasks"]
@@ -182,13 +215,18 @@ def simular(cenario, algoritmo):
     # No fim do horizonte, confere quem ficou pendente no último instante.
     verificar_deadlines(t, prontos, perdas, eventos)
 
+    u = utilizacao(tarefas)
+    limite = LIMITES[algoritmo](len(tarefas)) if algoritmo in LIMITES else None
+
     return {
         "eventos": eventos,
         "instantes": instantes,
         "horizonte": horizonte,
         "linha_do_tempo": [linha],
         "resumo": {
-            "utilizacao": utilizacao(tarefas),
+            "utilizacao": u,
+            "limite": limite,
+            "veredito": veredito(u, limite),
             "concluidos": concluidos,
             "perdas": perdas,
         },
@@ -265,11 +303,25 @@ def imprimir_gantt(linha_do_tempo, horizonte, letras, perdas):
     print(f"Legenda: {legenda}, . = ocioso")
 
 
-def imprimir_resumo(resumo):
-    """Utilização, jobs concluídos e perdas de deadline."""
-    u_texto = f"{resumo['utilizacao']:.2f}".replace(".", ",")  # vírgula decimal
+def formatar(x):
+    """Número com 2 casas e vírgula decimal: 0.9714 -> "0,97"."""
+    return f"{x:.2f}".replace(".", ",")
+
+
+def imprimir_resumo(resumo, algoritmo):
+    """Utilização e veredito do teste, jobs concluídos e perdas de deadline."""
+    u, limite = formatar(resumo["utilizacao"]), resumo["limite"]
     print("Resumo:")
-    print(f"  utilização U = ΣC/T = {u_texto}")
+    print(f"  utilização U = ΣC/T = {u}")
+    if limite is not None:
+        print(f"  teste de utilização do {algoritmo.upper()}: limite = {formatar(limite)}")
+    explicacao = {
+        "escalonável": f"U ≤ {formatar(limite or 0)}, todos os deadlines garantidos",
+        "inconclusivo": "U passa do limite mas não de 1: o teste não garante, a simulação decide",
+        "não escalonável": "U > 1: nenhum algoritmo dá conta em 1 processador",
+        "sem teste": "este algoritmo não tem teste de utilização",
+    }[resumo["veredito"]]
+    print(f"  veredito: {resumo['veredito']} ({explicacao})")
     print(f"  jobs concluídos: {resumo['concluidos']}")
     print(f"  perdas de deadline: {len(resumo['perdas'])}")
     for tarefa, numero, deadline in resumo["perdas"]:
@@ -294,7 +346,7 @@ def main():
         resultado["linha_do_tempo"], horizonte, letras_das_tarefas(cenario["tasks"]), perdas
     )
     print()
-    imprimir_resumo(resultado["resumo"])
+    imprimir_resumo(resultado["resumo"], algoritmo)
 
 
 if __name__ == "__main__":

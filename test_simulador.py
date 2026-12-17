@@ -133,5 +133,36 @@ class TestDesempate(unittest.TestCase):
                 self.assertEqual(linha, [(0, 1, "A"), (1, 2, "B")])
 
 
+class TestVereditoDeUtilizacao(unittest.TestCase):
+    """Teste de utilização em 1 CPU: U ≤ 1 no EDF; limite de Liu-Layland no RM."""
+
+    def test_edf_com_u_ate_1_e_escalonavel(self):
+        resumo = simular(COMPARACAO, "edf")["resumo"]
+
+        self.assertEqual(resumo["limite"], 1)
+        self.assertEqual(resumo["veredito"], "escalonável")
+
+    def test_rm_abaixo_do_limite_de_liu_layland_e_escalonavel(self):
+        resumo = simular(SLIDES, "rm")["resumo"]
+
+        # 2 tarefas: limite = 2(2^(1/2) - 1) = 0,8284...; U = 0,76 fica abaixo.
+        self.assertAlmostEqual(resumo["limite"], 0.8284, places=4)
+        self.assertEqual(resumo["veredito"], "escalonável")
+
+    def test_rm_entre_o_limite_e_1_e_inconclusivo(self):
+        resumo = simular(COMPARACAO, "rm")["resumo"]
+
+        # U = 0,97 passa do limite (0,83) sem passar de 1: o teste não decide,
+        # e a simulação mostra a perda em t=7.
+        self.assertEqual(resumo["veredito"], "inconclusivo")
+
+    def test_u_acima_de_1_nao_e_escalonavel_em_nenhum_algoritmo(self):
+        sobrecarga = {"tasks": [{"name": "τ1", "C": 2, "T": 3}, {"name": "τ2", "C": 2, "T": 3}]}
+        for algoritmo in ("edf", "rm"):
+            with self.subTest(algoritmo=algoritmo):
+                resumo = simular(sobrecarga, algoritmo)["resumo"]
+                self.assertEqual(resumo["veredito"], "não escalonável")
+
+
 if __name__ == "__main__":
     unittest.main()
