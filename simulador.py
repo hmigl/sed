@@ -11,6 +11,7 @@ O tempo não anda de 1 em 1: ele salta direto para o próximo evento
 """
 
 import json
+from collections import Counter
 import math
 import sys
 
@@ -37,8 +38,45 @@ ALGORITMOS = {
 
 
 # ---------------------------------------------------------------------------
+# Teste de utilização (só vale para 1 processador): se U ≤ limite, o
+# algoritmo garante todos os deadlines. Cada algoritmo tem o seu limite.
+# ---------------------------------------------------------------------------
+
+def limite_edf(n):
+    """EDF: escalonável se e somente se U ≤ 1."""
+    return 1
+
+
+def limite_rm(n):
+    """RM: limite de Liu-Layland, n(2^(1/n) - 1). Acima dele, o teste não decide."""
+    return n * (2 ** (1 / n) - 1)
+
+
+LIMITES = {
+    "edf": limite_edf,
+    "rm": limite_rm,
+}
+
+
+def veredito(u, limite):
+    """Compara a utilização com o limite do algoritmo."""
+    if u > 1 + 1e-9:
+        return "não escalonável"  # pede mais que 100% do processador
+    if limite is None:
+        return "sem teste"  # algoritmo sem teste de utilização cadastrado
+    if u <= limite + 1e-9:
+        return "escalonável"
+    return "inconclusivo"  # entre o limite e 1: só a simulação responde
+
+
+# ---------------------------------------------------------------------------
 # Simulação
 # ---------------------------------------------------------------------------
+
+def utilizacao(tarefas):
+    """U = soma de C/T: a fração do processador que as tarefas pedem."""
+    return sum(tarefa["C"] / tarefa["T"] for tarefa in tarefas)
+
 
 def hiperperiodo(tarefas):
     """MMC dos períodos: depois dele, o escalonamento se repete."""
@@ -128,8 +166,10 @@ def simular(cenario, algoritmo):
     Devolve um dicionário com:
       - "eventos": lista de (instante, tipo, tarefa, número do job);
       - "instantes": os instantes em que o laço parou (só onde há evento);
+      - "horizonte": até onde a simulação foi (padrão: o hiperperíodo);
       - "linha_do_tempo": por processador, a lista de (início, fim, tarefa);
-      - "resumo": jobs concluídos e perdas de deadline.
+      - "resumo": utilização, limite e veredito do teste de utilização,
+        jobs concluídos e perdas de deadline.
     """
     prioridade = ALGORITMOS[algoritmo]
     tarefas = cenario["tasks"]
@@ -175,11 +215,21 @@ def simular(cenario, algoritmo):
     # No fim do horizonte, confere quem ficou pendente no último instante.
     verificar_deadlines(t, prontos, perdas, eventos)
 
+    u = utilizacao(tarefas)
+    limite = LIMITES[algoritmo](len(tarefas)) if algoritmo in LIMITES else None
+
     return {
         "eventos": eventos,
         "instantes": instantes,
+        "horizonte": horizonte,
         "linha_do_tempo": [linha],
-        "resumo": {"concluidos": concluidos, "perdas": perdas},
+        "resumo": {
+            "utilizacao": u,
+            "limite": limite,
+            "veredito": veredito(u, limite),
+            "concluidos": concluidos,
+            "perdas": perdas,
+        },
     }
 
 
@@ -206,14 +256,97 @@ def imprimir_log(eventos, perdas):
         print(linha)
 
 
+def letras_das_tarefas(tarefas):
+    """Dá uma letra a cada tarefa, na ordem do cenário: A, B, C, ..."""
+    return {tarefa["name"]: chr(ord("A") + i) for i, tarefa in enumerate(tarefas)}
+
+
+def regua(horizonte):
+    """Duas linhas: um traço a cada 5 unidades e o instante embaixo dele."""
+    tracos = [" "] * (horizonte + 1)
+    numeros = [" "] * (horizonte + 3)
+    for t in range(0, horizonte + 1, 5):
+        tracos[t] = "|"
+        for i, digito in enumerate(str(t)):
+            numeros[t + i] = digito
+    return "".join(tracos).rstrip(), "".join(numeros).rstrip()
+
+
+def linha_de_perdas(perdas, horizonte):
+    """Um "!" no instante de cada deadline perdido (ou quantos, se mais de um)."""
+    quantas = Counter(deadline for _, _, deadline in perdas)  # perdas por instante
+    marcas = [" "] * (horizonte + 1)
+    for deadline, n in quantas.items():
+        marcas[deadline] = "!" if n == 1 else str(min(n, 9))
+    return "".join(marcas).rstrip()
+
+
+def imprimir_gantt(linha_do_tempo, horizonte, letras, perdas):
+    """Uma linha por processador; cada caractere é 1 unidade de tempo."""
+    largura = len(f"CPU {len(linha_do_tempo)} | ")  # recuo da régua e das perdas
+
+    print("Gantt (cada caractere = 1 unidade de tempo):")
+    for cpu, linha in enumerate(linha_do_tempo, start=1):
+        celulas = ["."] * horizonte  # "." = processador ocioso
+        for inicio, fim, tarefa in linha:
+            for unidade in range(inicio, fim):
+                celulas[unidade] = letras[tarefa]
+        print(f"CPU {cpu} | ".rjust(largura) + "".join(celulas))
+
+    tracos, numeros = regua(horizonte)
+    print(" " * largura + tracos)
+    print(" " * largura + numeros)
+    if perdas:
+        print("perdas".ljust(largura) + linha_de_perdas(perdas, horizonte))
+
+    legenda = ", ".join(f"{letra} = {nome}" for nome, letra in letras.items())
+    print(f"Legenda: {legenda}, . = ocioso")
+
+
+def formatar(x):
+    """Número com 2 casas e vírgula decimal: 0.9714 -> "0,97"."""
+    return f"{x:.2f}".replace(".", ",")
+
+
+def imprimir_resumo(resumo, algoritmo):
+    """Utilização e veredito do teste, jobs concluídos e perdas de deadline."""
+    u, limite = formatar(resumo["utilizacao"]), resumo["limite"]
+    print("Resumo:")
+    print(f"  utilização U = ΣC/T = {u}")
+    if limite is not None:
+        print(f"  teste de utilização do {algoritmo.upper()}: limite = {formatar(limite)}")
+    explicacao = {
+        "escalonável": f"U ≤ {formatar(limite or 0)}, todos os deadlines garantidos",
+        "inconclusivo": "U passa do limite mas não de 1: o teste não garante, a simulação decide",
+        "não escalonável": "U > 1: nenhum algoritmo dá conta em 1 processador",
+        "sem teste": "este algoritmo não tem teste de utilização",
+    }[resumo["veredito"]]
+    print(f"  veredito: {resumo['veredito']} ({explicacao})")
+    print(f"  jobs concluídos: {resumo['concluidos']}")
+    print(f"  perdas de deadline: {len(resumo['perdas'])}")
+    for tarefa, numero, deadline in resumo["perdas"]:
+        print(f"    {tarefa}/J{numero} não terminou até o deadline t={deadline}")
+
+
 def main():
     if len(sys.argv) != 3:
         print("uso: python3 simulador.py <cenario.json> <" + "|".join(ALGORITMOS) + ">")
         sys.exit(1)
     caminho, algoritmo = sys.argv[1], sys.argv[2]
 
-    resultado = simular(ler_cenario(caminho), algoritmo)
-    imprimir_log(resultado["eventos"], resultado["resumo"]["perdas"])
+    cenario = ler_cenario(caminho)
+    resultado = simular(cenario, algoritmo)
+    perdas = resultado["resumo"]["perdas"]
+    horizonte = resultado["horizonte"]
+
+    print(f"Log de eventos ({algoritmo.upper()}):")
+    imprimir_log(resultado["eventos"], perdas)
+    print()
+    imprimir_gantt(
+        resultado["linha_do_tempo"], horizonte, letras_das_tarefas(cenario["tasks"]), perdas
+    )
+    print()
+    imprimir_resumo(resultado["resumo"], algoritmo)
 
 
 if __name__ == "__main__":

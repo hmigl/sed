@@ -66,6 +66,12 @@ class TestExemploDosSlides(unittest.TestCase):
         self.assertEqual(resumo["concluidos"], 10)
         self.assertEqual(resumo["perdas"], [])
 
+    def test_resumo_traz_a_utilizacao(self):
+        resumo = simular(SLIDES, "edf")["resumo"]
+
+        # U = 1/3 + 3/7 = 0,7619...
+        self.assertAlmostEqual(resumo["utilizacao"], 0.7619, places=4)
+
     def test_rm_tambem_cumpre_todos_os_deadlines(self):
         resultado = simular(SLIDES, "rm")
 
@@ -89,6 +95,8 @@ class TestCenarioDeComparacao(unittest.TestCase):
         # Em 35 unidades: 7 jobs de τ1 e 5 de τ2.
         self.assertEqual(resumo["concluidos"], 12)
         self.assertEqual(resumo["perdas"], [])
+        # U = 2/5 + 4/7 = 0,9714...: cabe em 1 CPU, mas RM não dá conta.
+        self.assertAlmostEqual(resumo["utilizacao"], 0.9714, places=4)
 
     def test_rm_perde_o_deadline_do_primeiro_job_de_t2(self):
         resumo = simular(COMPARACAO, "rm")["resumo"]
@@ -123,6 +131,37 @@ class TestDesempate(unittest.TestCase):
             with self.subTest(algoritmo=algoritmo):
                 linha = simular(self.EMPATE, algoritmo)["linha_do_tempo"][0]
                 self.assertEqual(linha, [(0, 1, "A"), (1, 2, "B")])
+
+
+class TestVereditoDeUtilizacao(unittest.TestCase):
+    """Teste de utilização em 1 CPU: U ≤ 1 no EDF; limite de Liu-Layland no RM."""
+
+    def test_edf_com_u_ate_1_e_escalonavel(self):
+        resumo = simular(COMPARACAO, "edf")["resumo"]
+
+        self.assertEqual(resumo["limite"], 1)
+        self.assertEqual(resumo["veredito"], "escalonável")
+
+    def test_rm_abaixo_do_limite_de_liu_layland_e_escalonavel(self):
+        resumo = simular(SLIDES, "rm")["resumo"]
+
+        # 2 tarefas: limite = 2(2^(1/2) - 1) = 0,8284...; U = 0,76 fica abaixo.
+        self.assertAlmostEqual(resumo["limite"], 0.8284, places=4)
+        self.assertEqual(resumo["veredito"], "escalonável")
+
+    def test_rm_entre_o_limite_e_1_e_inconclusivo(self):
+        resumo = simular(COMPARACAO, "rm")["resumo"]
+
+        # U = 0,97 passa do limite (0,83) sem passar de 1: o teste não decide,
+        # e a simulação mostra a perda em t=7.
+        self.assertEqual(resumo["veredito"], "inconclusivo")
+
+    def test_u_acima_de_1_nao_e_escalonavel_em_nenhum_algoritmo(self):
+        sobrecarga = {"tasks": [{"name": "τ1", "C": 2, "T": 3}, {"name": "τ2", "C": 2, "T": 3}]}
+        for algoritmo in ("edf", "rm"):
+            with self.subTest(algoritmo=algoritmo):
+                resumo = simular(sobrecarga, algoritmo)["resumo"]
+                self.assertEqual(resumo["veredito"], "não escalonável")
 
 
 if __name__ == "__main__":
