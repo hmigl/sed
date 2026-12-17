@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from simulador import CenarioInvalido, simular
+from simulador import CenarioInvalido, ler_cenario, simular
 
 # Exemplo dos slides da disciplina: τ1:(1,3) e τ2:(3,7), 1 processador.
 SLIDES = {"tasks": [{"name": "τ1", "C": 1, "T": 3}, {"name": "τ2", "C": 3, "T": 7}]}
@@ -385,6 +385,42 @@ class TestLinhaDeComando(unittest.TestCase):
         processo = self.rodar('{"tasks": [{"name": "τ1", "C": 1, "T": 3}]}')
         self.assertEqual(processo.returncode, 0)
         self.assertIn("t=0 liberação τ1/J1", processo.stdout)
+
+
+class TestArquivosDeExemplo(unittest.TestCase):
+    """Os resultados que o README promete para cada arquivo em examples/."""
+
+    # arquivo: {algoritmo: (jobs concluídos, perdas de deadline)}
+    ESPERADO = {
+        "slides.json": {"edf": (10, []), "rm": (10, [])},
+        "comparacao.json": {"edf": (12, []), "rm": (12, [("τ2", 1, 7)])},
+        "dois_processadores.json": {"edf": (6, []), "rm": (6, [])},
+        # Efeito Dhall: U/2 = 0,65 e mesmo assim o EDF global perde τ3/J1.
+        "dhall.json": {"edf": (7, [("τ3", 1, 11)]), "rm": (7, [("τ3", 1, 11), ("τ3", 2, 22)])},
+    }
+
+    def test_resultados_dos_exemplos(self):
+        pasta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples")
+        for arquivo, por_algoritmo in self.ESPERADO.items():
+            cenario = ler_cenario(os.path.join(pasta, arquivo))
+            for algoritmo, (concluidos, perdas) in por_algoritmo.items():
+                with self.subTest(arquivo=arquivo, algoritmo=algoritmo):
+                    resumo = simular(cenario, algoritmo)["resumo"]
+                    self.assertEqual(resumo["concluidos"], concluidos)
+                    self.assertEqual(resumo["perdas"], perdas)
+
+    def test_dhall_edf_atrasa_a_tarefa_pesada(self):
+        caminho = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", "dhall.json")
+        resultado = simular(ler_cenario(caminho), "edf")
+
+        self.assertEqual(
+            resultado["linha_do_tempo"],
+            [
+                # τ1 e τ2 (d=10) ganham de τ3 (d=11) em t=0: τ3 só começa em t=2.
+                [(0, 2, "τ1"), (2, 12, "τ3"), (12, 14, "τ2"), (20, 22, "τ1")],
+                [(0, 2, "τ2"), (10, 12, "τ1"), (12, 22, "τ3")],  # τ3/J2 termina em d=22
+            ],
+        )
 
 
 if __name__ == "__main__":
