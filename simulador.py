@@ -11,6 +11,7 @@ O tempo não anda de 1 em 1: ele salta direto para o próximo evento
 """
 
 import json
+from collections import Counter
 import math
 import sys
 
@@ -133,6 +134,7 @@ def simular(cenario, algoritmo):
     Devolve um dicionário com:
       - "eventos": lista de (instante, tipo, tarefa, número do job);
       - "instantes": os instantes em que o laço parou (só onde há evento);
+      - "horizonte": até onde a simulação foi (padrão: o hiperperíodo);
       - "linha_do_tempo": por processador, a lista de (início, fim, tarefa);
       - "resumo": utilização, jobs concluídos e perdas de deadline.
     """
@@ -183,6 +185,7 @@ def simular(cenario, algoritmo):
     return {
         "eventos": eventos,
         "instantes": instantes,
+        "horizonte": horizonte,
         "linha_do_tempo": [linha],
         "resumo": {
             "utilizacao": utilizacao(tarefas),
@@ -215,9 +218,6 @@ def imprimir_log(eventos, perdas):
         print(linha)
 
 
-MARGEM = " " * len("CPU 1 | ")  # recuo para alinhar régua e perdas com o Gantt
-
-
 def letras_das_tarefas(tarefas):
     """Dá uma letra a cada tarefa, na ordem do cenário: A, B, C, ..."""
     return {tarefa["name"]: chr(ord("A") + i) for i, tarefa in enumerate(tarefas)}
@@ -234,25 +234,32 @@ def regua(horizonte):
     return "".join(tracos).rstrip(), "".join(numeros).rstrip()
 
 
+def linha_de_perdas(perdas, horizonte):
+    """Um "!" no instante de cada deadline perdido (ou quantos, se mais de um)."""
+    quantas = Counter(deadline for _, _, deadline in perdas)  # perdas por instante
+    marcas = [" "] * (horizonte + 1)
+    for deadline, n in quantas.items():
+        marcas[deadline] = "!" if n == 1 else str(min(n, 9))
+    return "".join(marcas).rstrip()
+
+
 def imprimir_gantt(linha_do_tempo, horizonte, letras, perdas):
     """Uma linha por processador; cada caractere é 1 unidade de tempo."""
+    largura = len(f"CPU {len(linha_do_tempo)} | ")  # recuo da régua e das perdas
+
     print("Gantt (cada caractere = 1 unidade de tempo):")
     for cpu, linha in enumerate(linha_do_tempo, start=1):
         celulas = ["."] * horizonte  # "." = processador ocioso
         for inicio, fim, tarefa in linha:
             for unidade in range(inicio, fim):
                 celulas[unidade] = letras[tarefa]
-        print(f"CPU {cpu} | " + "".join(celulas))
+        print(f"CPU {cpu} | ".rjust(largura) + "".join(celulas))
 
     tracos, numeros = regua(horizonte)
-    print(MARGEM + tracos)
-    print(MARGEM + numeros)
-
-    if perdas:  # um "!" no instante de cada deadline perdido
-        marcas = [" "] * (horizonte + 1)
-        for _, _, deadline in perdas:
-            marcas[deadline] = "!"
-        print("perdas".ljust(len(MARGEM)) + "".join(marcas).rstrip())
+    print(" " * largura + tracos)
+    print(" " * largura + numeros)
+    if perdas:
+        print("perdas".ljust(largura) + linha_de_perdas(perdas, horizonte))
 
     legenda = ", ".join(f"{letra} = {nome}" for nome, letra in letras.items())
     print(f"Legenda: {legenda}, . = ocioso")
@@ -260,9 +267,9 @@ def imprimir_gantt(linha_do_tempo, horizonte, letras, perdas):
 
 def imprimir_resumo(resumo):
     """Utilização, jobs concluídos e perdas de deadline."""
-    u = f"{resumo['utilizacao']:.2f}".replace(".", ",")
+    u_texto = f"{resumo['utilizacao']:.2f}".replace(".", ",")  # vírgula decimal
     print("Resumo:")
-    print(f"  utilização U = ΣC/T = {u}")
+    print(f"  utilização U = ΣC/T = {u_texto}")
     print(f"  jobs concluídos: {resumo['concluidos']}")
     print(f"  perdas de deadline: {len(resumo['perdas'])}")
     for tarefa, numero, deadline in resumo["perdas"]:
@@ -278,7 +285,7 @@ def main():
     cenario = ler_cenario(caminho)
     resultado = simular(cenario, algoritmo)
     perdas = resultado["resumo"]["perdas"]
-    horizonte = resultado["instantes"][-1]  # o laço para no fim do horizonte
+    horizonte = resultado["horizonte"]
 
     print(f"Log de eventos ({algoritmo.upper()}):")
     imprimir_log(resultado["eventos"], perdas)
