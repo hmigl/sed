@@ -49,6 +49,17 @@ mostra todos os algoritmos lado a lado para o mesmo cenário:
 A simulação é toda feita em Python: o HTML só desenha e navega pelos dados que
 `simular()` devolveu.
 
+**`comparacao.json` em t=5:** τ1/J2 chega. No RM (período 5 < 7), ele preempta τ2/J1, que
+ainda precisava de 1 unidade e vai perder o deadline em t=7. No EDF (deadline 7 < 10),
+τ2/J1 continua.
+
+![comparacao.json em t=5: o RM preempta τ2/J1 e o EDF não](imagens/comparacao.png)
+
+**`dhall.json` em t=11:** os dois algoritmos registram a perda de τ3/J1. No EDF, ele está
+rodando e termina em t=12. No RM, τ1 e τ2 ocupam as duas CPUs e τ3/J1 espera atrasado.
+
+![dhall.json em t=11: τ3/J1 perde o deadline nos dois algoritmos](imagens/dhall.png)
+
 ## Modelo
 
 É o modelo dos slides da disciplina:
@@ -103,6 +114,9 @@ O algoritmo é escolhido na linha de comando, não no arquivo.
 
 ## Resultados esperados
 
+Para ver cada caso passo a passo, gere o HTML do arquivo (veja
+[Visualização em HTML](#visualização-em-html)).
+
 O teste `TestArquivosDeExemplo` lê cada arquivo e confere os jobs concluídos e as perdas de
 cada linha da tabela. As linhas do tempo de cada caso são conferidas nos outros testes.
 
@@ -136,5 +150,9 @@ python3 -m unittest -v test_simulador
 ```
 
 Os testes chamam `simular(cenario, algoritmo)` e conferem o resultado: a linha do tempo,
-os instantes em que o laço parou, as perdas de deadline e o resumo. Os valores esperados
-foram calculados à mão. Também há testes da linha de comando para cenários inválidos.
+os instantes em que o laço parou, o retrato do escalonador em cada parada (fila de prontos
+e alocação), as perdas de deadline e o resumo. Os valores esperados foram calculados à mão.
+
+Também há testes da linha de comando: cenários inválidos e o `--html` (o arquivo gerado
+traz os mesmos dados de `simular()`). O JavaScript da página não tem teste automático, porque o
+projeto usa só a biblioteca padrão; ele foi conferido no navegador com os quatro exemplos.
