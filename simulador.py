@@ -349,7 +349,7 @@ def simular(cenario, algoritmo):
 
     # No fim do horizonte, confere quem ficou pendente no último instante.
     verificar_deadlines(t, prontos, perdas, eventos)
-    passos.append({"instante": t, "eventos": [], "prontos": [], "processadores": []})
+    passos.append(retratar(t, [], [], prioridade))  # no horizonte, ninguém é escolhido
 
     # Cada evento vai para o passo do seu instante (os "fim" de t foram
     # registrados no fim da volta anterior do laço).
@@ -506,16 +506,13 @@ def imprimir_resumo(resumo, algoritmo, linha_do_tempo, horizonte):
 # ---------------------------------------------------------------------------
 # Visualização em HTML: um arquivo só, sem servidor e sem dependência, com
 # todos os algoritmos lado a lado e um cursor que anda de evento em evento.
-# O HTML não calcula nada: só desenha os dados que simular() devolveu.
+# A simulação é toda feita em Python: o JavaScript só desenha e navega pelos
+# dados que simular() devolveu.
 # ---------------------------------------------------------------------------
 
-def gerar_html(cenario, nome):
-    """O texto do HTML do cenário, simulado com cada algoritmo de ALGORITMOS."""
-    dados = {
-        "arquivo": nome,
-        "cenario": cenario,
-        "resultados": {algoritmo: simular(cenario, algoritmo) for algoritmo in ALGORITMOS},
-    }
+def gerar_html(cenario, nome, resultados):
+    """O texto do HTML: o cenário e o resultado de simular() de cada algoritmo."""
+    dados = {"arquivo": nome, "cenario": cenario, "resultados": resultados}
     # Dentro de <script>, um "</script>" no nome de uma tarefa fecharia o bloco
     # antes da hora: <, > e & viram escapes do JSON, que o navegador desfaz.
     texto = json.dumps(dados, ensure_ascii=False)
@@ -543,8 +540,7 @@ MODELO_HTML = """<!doctype html>
   }
   h1 { font-size: 26px; margin: 0 0 4px; }
   h2 { font-size: 22px; margin: 0; }
-  h3 { font-size: 16px; margin: 14px 0 6px; color: var(--suave);
-       text-transform: uppercase; letter-spacing: .04em; }
+  h3 { font-size: 17px; margin: 14px 0 6px; color: var(--suave); }
   .tarefas { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--suave); }
   .cor { display: inline-block; width: 14px; height: 14px; border-radius: 3px;
          vertical-align: -2px; margin-right: 4px; }
@@ -560,7 +556,6 @@ MODELO_HTML = """<!doctype html>
   button:disabled { opacity: .4; cursor: default; }
   .instante { font-size: 28px; font-weight: 700; min-width: 4.5em; text-align: center;
               font-variant-numeric: tabular-nums; }
-  .salto { color: var(--suave); }
   .algoritmos { display: grid; gap: 16px;
                 grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); }
   .algoritmo { background: var(--cartao); border: 1px solid var(--borda);
@@ -568,7 +563,7 @@ MODELO_HTML = """<!doctype html>
   .regra { color: var(--suave); margin: 2px 0 8px; }
   .gantt { overflow-x: auto; border: 1px solid var(--borda); border-radius: 8px; }
   .gantt svg { display: block; cursor: pointer; }
-  .gantt text { font: 13px system-ui, sans-serif; fill: var(--texto); }
+  .gantt text { font: 15px system-ui, sans-serif; fill: var(--texto); }
   ul { margin: 0; padding-left: 20px; }
   .vazio { color: var(--suave); font-style: italic; }
   .ev-perda { color: var(--perda); font-weight: 700; }
@@ -590,7 +585,7 @@ MODELO_HTML = """<!doctype html>
   <button id="anterior" title="seta para a esquerda">◀ evento anterior</button>
   <div class="instante" id="instante"></div>
   <button id="proximo" title="seta para a direita">próximo evento ▶</button>
-  <span class="salto" id="salto"></span>
+  <span class="dica" id="parada"></span>
   <span class="dica">setas ← →, Home e End; clique no Gantt para ir a um instante</span>
 </div>
 <div class="algoritmos" id="algoritmos"></div>
@@ -598,7 +593,7 @@ MODELO_HTML = """<!doctype html>
 <script>
 "use strict";
 const DADOS = JSON.parse(document.getElementById("dados").textContent);
-const SVG = "http://www.w3.org/2000/svg";
+const NAMESPACE_SVG = "http://www.w3.org/2000/svg";
 const CORES = ["#2f6fdf", "#e8833a", "#2e9e5b", "#9b51e0", "#d64545", "#1aa3a3", "#b8860b", "#d14fa3"];
 const REGRAS = {
   edf: "EDF: prioridade = deadline absoluto (menor ganha)",
@@ -612,19 +607,19 @@ const algoritmos = Object.keys(DADOS.resultados);
 const horizonte = DADOS.resultados[algoritmos[0]].horizonte;
 
 // O cursor anda pela união dos instantes em que algum algoritmo parou.
-const paradas = [...new Set(algoritmos.flatMap((a) => DADOS.resultados[a].instantes))]
+const paradas = [...new Set(algoritmos.flatMap((algoritmo) => DADOS.resultados[algoritmo].instantes))]
   .sort((x, y) => x - y);
 let atual = 0;  // índice em `paradas`
 
-function el(tag, texto, classe) {
+function elemento(tag, texto, classe) {
   const no = document.createElement(tag);
   if (texto !== undefined) no.textContent = texto;
   if (classe) no.className = classe;
   return no;
 }
 
-function svg(tag, atributos) {
-  const no = document.createElementNS(SVG, tag);
+function elementoSvg(tag, atributos) {
+  const no = document.createElementNS(NAMESPACE_SVG, tag);
   for (const [nome, valor] of Object.entries(atributos)) no.setAttribute(nome, valor);
   return no;
 }
@@ -637,33 +632,33 @@ function formatar(x) { return x.toFixed(2).replace(".", ","); }
 document.getElementById("titulo").textContent = "Simulação: " + DADOS.arquivo;
 const caixaTarefas = document.getElementById("tarefas");
 for (const tarefa of tarefas) {
-  const item = el("span");
-  const cor = el("span", undefined, "cor");
+  const item = elemento("span");
+  const cor = elemento("span", undefined, "cor");
   cor.style.background = corDe[tarefa.name];
   item.append(cor, tarefa.name + ":(" + tarefa.C + "," + tarefa.T + ")");
   caixaTarefas.append(item);
 }
 const processadores = DADOS.resultados[algoritmos[0]].resumo.processadores;
-caixaTarefas.append(el("span", processadores + (processadores === 1 ? " processador" : " processadores")
+caixaTarefas.append(elemento("span", processadores + (processadores === 1 ? " processador" : " processadores")
   + " · horizonte t=" + horizonte));
 
 // ---- Um cartão por algoritmo ----
 // MARGEM_DIR deixa caber o rótulo de uma perda de deadline no fim do horizonte.
-const ALTURA_LINHA = 34, ALTURA_TAREFA = 16, MARGEM_ESQ = 56, MARGEM_DIR = 40, TOPO = 6;
-let LARGURA_UNIDADE = 20;  // definida quando o cartão já tem largura na tela
+const ALTURA_LINHA = 36, ALTURA_TAREFA = 20, MARGEM_ESQ = 56, MARGEM_DIR = 40, TOPO = 6;
+let larguraUnidade = 20;  // definida quando o cartão já tem largura na tela
 
 const cartoes = algoritmos.map((algoritmo) => {
   const resultado = DADOS.resultados[algoritmo];
-  const cartao = el("section", undefined, "algoritmo");
-  cartao.append(el("h2", algoritmo.toUpperCase()));
-  cartao.append(el("p", REGRAS[algoritmo] || "prioridade: menor valor ganha", "regra"));
-  const caixaGantt = el("div", undefined, "gantt");
+  const cartao = elemento("section", undefined, "algoritmo");
+  cartao.append(elemento("h2", algoritmo.toUpperCase()));
+  cartao.append(elemento("p", REGRAS[algoritmo] || "prioridade: menor valor ganha", "regra"));
+  const caixaGantt = elemento("div", undefined, "gantt");
   cartao.append(caixaGantt);
-  cartao.append(el("p", "▲ liberação de um job (e deadline do anterior, pois D = T) · "
+  cartao.append(elemento("p", "▲ liberação · ▽ deadline · "
     + "● parada do laço · ! perda de deadline", "dica"));
-  const estado = el("div");
+  const estado = elemento("div");
   cartao.append(estado);
-  cartao.append(el("h3", "Resumo"));
+  cartao.append(elemento("h3", "Resumo"));
   cartao.append(resumo(resultado.resumo, algoritmo));
   document.getElementById("algoritmos").append(cartao);
   return { resultado, estado, caixaGantt, cursor: null };
@@ -672,49 +667,56 @@ const cartoes = algoritmos.map((algoritmo) => {
 // O Gantt cabe na largura do cartão; com horizonte grande, rola na horizontal.
 function desenharTudo() {
   const largura = cartoes[0].caixaGantt.clientWidth - MARGEM_ESQ - MARGEM_DIR;
-  LARGURA_UNIDADE = Math.max(6, Math.min(40, largura / horizonte));
+  larguraUnidade = Math.max(6, Math.min(40, largura / horizonte));
   for (const cartao of cartoes) {
     cartao.caixaGantt.replaceChildren();
     cartao.cursor = desenharGantt(cartao.resultado, cartao.caixaGantt).cursor;
   }
 }
 
-function x(t) { return MARGEM_ESQ + t * LARGURA_UNIDADE; }
+function posicaoX(t) { return MARGEM_ESQ + t * larguraUnidade; }
 
 function desenharGantt(resultado, caixa) {
   const cpus = resultado.linha_do_tempo.length;
   const inicioCpus = TOPO + tarefas.length * ALTURA_TAREFA + 4;
   const baseEixo = inicioCpus + cpus * ALTURA_LINHA;
-  const raiz = svg("svg", { width: x(horizonte) + MARGEM_DIR, height: baseEixo + 44, role: "img",
+  const raiz = elementoSvg("svg", { width: posicaoX(horizonte) + MARGEM_DIR, height: baseEixo + 44, role: "img",
     "aria-label": "Gantt: liberações por tarefa e uma linha por processador" });
 
-  // Uma faixa por tarefa com as liberações (▲) em 0, T, 2T, ...
+  // Uma faixa por tarefa: liberações (▲) em 0, T, 2T, ... e deadlines (▽) em T, 2T, ...
   tarefas.forEach((tarefa, i) => {
     const y = TOPO + i * ALTURA_TAREFA;
-    const rotulo = svg("text", { x: 4, y: y + 12 });
-    rotulo.style.fontSize = "11px";
+    const rotulo = elementoSvg("text", { x: 4, y: y + 15 });
+    rotulo.style.fontSize = "13px";
     rotulo.textContent = tarefa.name;
     raiz.append(rotulo);
     for (let t = 0; t <= horizonte; t += tarefa.T) {
-      raiz.append(svg("path", { d: "M" + x(t) + " " + (y + 2) + " l5 10 h-10 z", fill: corDe[tarefa.name] }));
+      if (t < horizonte) {
+        raiz.append(elementoSvg("path", { d: "M" + posicaoX(t) + " " + (y + 8) + " l5 9 h-10 z",
+          fill: corDe[tarefa.name] }));
+      }
+      if (t > 0) {
+        raiz.append(elementoSvg("path", { d: "M" + posicaoX(t) + " " + (y + 7) + " l-5 -7 h10 z",
+          fill: "none", stroke: corDe[tarefa.name], "stroke-width": 1.5 }));
+      }
     }
   });
 
   resultado.linha_do_tempo.forEach((linha, cpu) => {
     const y = inicioCpus + cpu * ALTURA_LINHA;
-    const rotulo = svg("text", { x: 4, y: y + ALTURA_LINHA / 2 + 5 });
+    const rotulo = elementoSvg("text", { x: 4, y: y + ALTURA_LINHA / 2 + 5 });
     rotulo.textContent = "CPU " + (cpu + 1);
-    raiz.append(svg("rect", { x: x(0), y: y + 3, width: horizonte * LARGURA_UNIDADE,
+    raiz.append(elementoSvg("rect", { x: posicaoX(0), y: y + 3, width: horizonte * larguraUnidade,
       height: ALTURA_LINHA - 6, fill: "var(--ocioso)" }), rotulo);
     for (const [inicio, fim, tarefa] of linha) {
-      const bloco = svg("rect", { x: x(inicio), y: y + 3, width: (fim - inicio) * LARGURA_UNIDADE,
+      const bloco = elementoSvg("rect", { x: posicaoX(inicio), y: y + 3, width: (fim - inicio) * larguraUnidade,
         height: ALTURA_LINHA - 6, fill: corDe[tarefa], stroke: "#fff", "stroke-width": 1 });
-      const dica = svg("title", {});
+      const dica = elementoSvg("title", {});
       dica.textContent = tarefa + " de t=" + inicio + " a t=" + fim;
       bloco.append(dica);
       raiz.append(bloco);
-      if ((fim - inicio) * LARGURA_UNIDADE >= 8 * tarefa.length + 6) {
-        const nome = svg("text", { x: x(inicio) + 4, y: y + ALTURA_LINHA / 2 + 5, fill: "#fff" });
+      if ((fim - inicio) * larguraUnidade >= 8 * tarefa.length + 6) {
+        const nome = elementoSvg("text", { x: posicaoX(inicio) + 4, y: y + ALTURA_LINHA / 2 + 5, fill: "#fff" });
         nome.style.fill = "#fff";
         nome.textContent = tarefa;
         raiz.append(nome);
@@ -723,36 +725,36 @@ function desenharGantt(resultado, caixa) {
   });
 
   // Régua: um ponto em cada instante em que o laço parou (os outros foram pulados).
-  raiz.append(svg("line", { x1: x(0), y1: baseEixo + 4, x2: x(horizonte), y2: baseEixo + 4,
+  raiz.append(elementoSvg("line", { x1: posicaoX(0), y1: baseEixo + 4, x2: posicaoX(horizonte), y2: baseEixo + 4,
     stroke: "var(--borda)" }));
   for (const t of resultado.instantes) {
-    raiz.append(svg("circle", { cx: x(t), cy: baseEixo + 4, r: 3.5, fill: "var(--texto)" }));
+    raiz.append(elementoSvg("circle", { cx: posicaoX(t), cy: baseEixo + 4, r: 3.5, fill: "var(--texto)" }));
   }
-  const passoRotulo = Math.max(1, Math.ceil(36 / LARGURA_UNIDADE));
+  const passoRotulo = Math.max(1, Math.ceil(36 / larguraUnidade));
   for (let t = 0; t <= horizonte; t += passoRotulo) {
-    const rotulo = svg("text", { x: x(t), y: baseEixo + 22, "text-anchor": "middle" });
+    const rotulo = elementoSvg("text", { x: posicaoX(t), y: baseEixo + 22, "text-anchor": "middle" });
     rotulo.textContent = t;
     raiz.append(rotulo);
   }
 
   // Perdas de deadline: linha vermelha no instante e um "!".
   for (const [tarefa, numero, deadline] of resultado.resumo.perdas) {
-    raiz.append(svg("line", { x1: x(deadline), y1: inicioCpus, x2: x(deadline), y2: baseEixo,
+    raiz.append(elementoSvg("line", { x1: posicaoX(deadline), y1: inicioCpus, x2: posicaoX(deadline), y2: baseEixo,
       stroke: "var(--perda)", "stroke-width": 2, "stroke-dasharray": "4 3" }));
-    const marca = svg("text", { x: x(deadline), y: baseEixo + 40, "text-anchor": "middle" });
+    const marca = elementoSvg("text", { x: posicaoX(deadline), y: baseEixo + 40, "text-anchor": "middle" });
     marca.style.fill = "var(--perda)";
     marca.style.fontWeight = "700";
     marca.textContent = "! " + nomeDoJob(tarefa, numero);
     raiz.append(marca);
   }
 
-  const cursor = svg("line", { y1: 0, y2: baseEixo + 8, stroke: "var(--destaque)", "stroke-width": 3 });
+  const cursor = elementoSvg("line", { y1: 0, y2: baseEixo + 8, stroke: "var(--destaque)", "stroke-width": 3 });
   raiz.append(cursor);
 
   // Clique no Gantt: vai para a última parada até o instante clicado.
   raiz.addEventListener("click", (evento) => {
     const caixaSvg = raiz.getBoundingClientRect();
-    const t = (evento.clientX - caixaSvg.left - MARGEM_ESQ) / LARGURA_UNIDADE;
+    const t = (evento.clientX - caixaSvg.left - MARGEM_ESQ) / larguraUnidade;
     let indice = 0;
     paradas.forEach((parada, i) => { if (parada <= t + 0.5) indice = i; });
     irPara(indice);
@@ -762,24 +764,24 @@ function desenharGantt(resultado, caixa) {
   return { cursor };
 }
 
-function resumo(r, algoritmo) {
-  const lista = el("ul", undefined, "resumo");
-  lista.append(el("li", "utilização U = ΣC/T = " + formatar(r.utilizacao)));
-  if (r.processadores === 1) {
-    if (r.limite !== null) {
-      lista.append(el("li", "limite do " + algoritmo.toUpperCase() + " = " + formatar(r.limite)
-        + " → " + r.veredito));
+function resumo(dados, algoritmo) {
+  const lista = elemento("ul", undefined, "resumo");
+  lista.append(elemento("li", "utilização U = ΣC/T = " + formatar(dados.utilizacao)));
+  if (dados.processadores === 1) {
+    if (dados.limite !== null) {
+      lista.append(elemento("li", "limite do " + algoritmo.toUpperCase() + " = " + formatar(dados.limite)
+        + " → " + dados.veredito));
     }
   } else {
-    lista.append(el("li", "U/" + r.processadores + " = " + formatar(r.utilizacao_por_processador)
+    lista.append(elemento("li", "U/" + dados.processadores + " = " + formatar(dados.utilizacao_por_processador)
       + " (sem veredito: os testes de utilização só valem para 1 processador)"));
   }
-  lista.append(el("li", "jobs concluídos: " + r.concluidos));
-  const perdas = el("li", "perdas de deadline: " + r.perdas.length);
-  if (r.perdas.length) perdas.className = "atrasado";
+  lista.append(elemento("li", "jobs concluídos: " + dados.concluidos));
+  const perdas = elemento("li", "perdas de deadline: " + dados.perdas.length);
+  if (dados.perdas.length) perdas.className = "atrasado";
   lista.append(perdas);
-  for (const [tarefa, numero, deadline] of r.perdas) {
-    lista.append(el("li", nomeDoJob(tarefa, numero) + " não terminou até o deadline t=" + deadline,
+  for (const [tarefa, numero, deadline] of dados.perdas) {
+    lista.append(elemento("li", nomeDoJob(tarefa, numero) + " não terminou até o deadline t=" + deadline,
       "atrasado"));
   }
   return lista;
@@ -789,12 +791,12 @@ function resumo(r, algoritmo) {
 function mostrarEstado(cartao, t) {
   const { resultado, estado } = cartao;
   estado.replaceChildren();
-  const passo = resultado.passos.find((p) => p.instante === t);
+  const passo = resultado.passos.find((passo) => passo.instante === t);
   if (!passo) {
-    const antes = Math.max(...resultado.instantes.filter((i) => i < t));
-    const depois = Math.min(...resultado.instantes.filter((i) => i > t));
-    estado.append(el("h3", "t=" + t));
-    estado.append(el("p", "Sem evento neste instante: este algoritmo saltou de t=" + antes
+    const antes = Math.max(...resultado.instantes.filter((instante) => instante < t));
+    const depois = Math.min(...resultado.instantes.filter((instante) => instante > t));
+    estado.append(elemento("h3", "t=" + t));
+    estado.append(elemento("p", "Sem evento neste instante: este algoritmo saltou de t=" + antes
       + " direto para t=" + depois + ".", "sem-evento"));
     return;
   }
@@ -803,54 +805,62 @@ function mostrarEstado(cartao, t) {
     deadlinePerdido[nomeDoJob(tarefa, numero)] = deadline;
   }
 
-  estado.append(el("h3", "Eventos em t=" + t));
+  // O salto deste algoritmo até aqui (cada algoritmo para nos seus próprios instantes).
+  const indice = resultado.instantes.indexOf(t);
+  if (indice > 0) {
+    const anterior = resultado.instantes[indice - 1];
+    const pulados = t - anterior - 1;
+    estado.append(elemento("p", "Parada anterior: t=" + anterior + (pulados === 0 ? " (nenhum instante pulado)"
+      : " (pulou " + pulados + (pulados === 1 ? " instante sem evento)" : " instantes sem evento)")), "dica"));
+  }
+  estado.append(elemento("h3", "Eventos em t=" + t));
   if (passo.eventos.length === 0) {
-    estado.append(el("p", "nenhum", "vazio"));
+    estado.append(elemento("p", "nenhum", "vazio"));
   } else {
-    const lista = el("ul");
+    const lista = elemento("ul");
     for (const [instante, tipo, tarefa, numero] of passo.eventos) {
       const nome = nomeDoJob(tarefa, numero);
       let texto = tipo + " " + nome;
       if (tipo === "fim" && nome in deadlinePerdido) {
         texto += " (atraso de " + (instante - deadlinePerdido[nome]) + ")";
       }
-      lista.append(el("li", texto, tipo === "perda de deadline" ? "ev-perda" : "ev-" + tipo));
+      lista.append(elemento("li", texto, tipo === "perda de deadline" ? "ev-perda" : "ev-" + tipo));
     }
     estado.append(lista);
   }
 
   if (t === resultado.horizonte) {
-    estado.append(el("p", "Fim do horizonte: o laço para aqui, sem escolher nem alocar.", "vazio"));
+    estado.append(elemento("p", "Fim do horizonte: o laço para aqui, sem escolher nem alocar.", "vazio"));
     return;
   }
 
-  estado.append(el("h3", "Processadores"));
-  const cpus = el("ul");
+  estado.append(elemento("h3", "Processadores"));
+  const cpus = elemento("ul");
   passo.processadores.forEach((job, cpu) => {
-    cpus.append(el("li", "CPU " + (cpu + 1) + ": " + (job ? nomeDoJob(job[0], job[1]) : "ociosa")));
+    cpus.append(elemento("li", "CPU " + (cpu + 1) + ": " + (job ? nomeDoJob(job[0], job[1]) : "ociosa")));
   });
   estado.append(cpus);
 
-  estado.append(el("h3", "Fila de prontos (na ordem de escolha)"));
+  estado.append(elemento("h3", "Fila de prontos (na ordem de escolha)"));
   if (passo.prontos.length === 0) {
-    estado.append(el("p", "vazia", "vazio"));
+    estado.append(elemento("p", "vazia", "vazio"));
     return;
   }
-  const rodando = new Set(passo.processadores.filter(Boolean).map((j) => nomeDoJob(j[0], j[1])));
-  const tabela = el("table");
-  const cabecalho = el("tr");
-  for (const titulo of ["job", "prioridade", "deadline", "restante", ""]) cabecalho.append(el("th", titulo));
+  const rodando = new Set(passo.processadores.filter(Boolean).map(([tarefa, numero]) => nomeDoJob(tarefa, numero)));
+  const tabela = elemento("table");
+  const cabecalho = elemento("tr");
+  for (const titulo of ["job", "prioridade", "deadline", "restante", ""]) cabecalho.append(elemento("th", titulo));
   tabela.append(cabecalho);
   for (const job of passo.prontos) {
     const nome = nomeDoJob(job.tarefa, job.numero);
-    const linha = el("tr", undefined, rodando.has(nome) ? "rodando" : "");
-    const celulaJob = el("td");
-    const cor = el("span", undefined, "cor");
+    const linha = elemento("tr", undefined, rodando.has(nome) ? "rodando" : "");
+    const celulaJob = elemento("td");
+    const cor = elemento("span", undefined, "cor");
     cor.style.background = corDe[job.tarefa];
     celulaJob.append(cor, nome);
     const atrasado = nome in deadlinePerdido && deadlinePerdido[nome] <= t;
-    linha.append(celulaJob, el("td", job.prioridade), el("td", job.deadline, atrasado ? "atrasado" : ""),
-      el("td", job.restante), el("td", rodando.has(nome) ? "rodando" : (atrasado ? "atrasado" : "esperando"),
+    linha.append(celulaJob, elemento("td", job.prioridade), elemento("td", job.deadline, atrasado ? "atrasado" : ""),
+      elemento("td", job.restante), elemento("td", rodando.has(nome) ? "rodando" : (atrasado ? "atrasado" : "esperando"),
         atrasado ? "atrasado" : ""));
     tabela.append(linha);
   }
@@ -862,23 +872,16 @@ function irPara(indice) {
   atual = Math.max(0, Math.min(paradas.length - 1, indice));
   const t = paradas[atual];
   document.getElementById("instante").textContent = "t = " + t;
-  const anterior = atual > 0 ? paradas[atual - 1] : null;
-  let salto = "parada " + (atual + 1) + " de " + paradas.length;
-  if (anterior !== null && t - anterior > 1) {
-    const pulados = t - anterior - 1;
-    salto += " · saltou de t=" + anterior + " (pulou " + pulados
-      + (pulados === 1 ? " instante sem evento)" : " instantes sem evento)");
-  }
-  document.getElementById("salto").textContent = salto;
+  document.getElementById("parada").textContent = "parada " + (atual + 1) + " de " + paradas.length;
   document.getElementById("anterior").disabled = atual === 0;
   document.getElementById("proximo").disabled = atual === paradas.length - 1;
   for (const cartao of cartoes) {
-    cartao.cursor.setAttribute("x1", x(t));
-    cartao.cursor.setAttribute("x2", x(t));
+    cartao.cursor.setAttribute("x1", posicaoX(t));
+    cartao.cursor.setAttribute("x2", posicaoX(t));
     // Com horizonte grande o Gantt rola: mantém o cursor à vista.
     const caixa = cartao.caixaGantt;
-    if (x(t) < caixa.scrollLeft + MARGEM_ESQ || x(t) > caixa.scrollLeft + caixa.clientWidth - MARGEM_DIR) {
-      caixa.scrollLeft = x(t) - caixa.clientWidth / 2;
+    if (posicaoX(t) < caixa.scrollLeft + MARGEM_ESQ || posicaoX(t) > caixa.scrollLeft + caixa.clientWidth - MARGEM_DIR) {
+      caixa.scrollLeft = posicaoX(t) - caixa.clientWidth / 2;
     }
     mostrarEstado(cartao, t);
   }
@@ -909,10 +912,12 @@ irPara(0);
 def gerar_visualizacao(caminho, saida):
     """Grava o HTML do cenário em `saida` (todos os algoritmos lado a lado)."""
     try:
-        conteudo = gerar_html(ler_cenario(caminho), os.path.basename(caminho))
+        cenario = ler_cenario(caminho)
+        resultados = {algoritmo: simular(cenario, algoritmo) for algoritmo in ALGORITMOS}
     except CenarioInvalido as erro:
         print(f"erro: {erro}", file=sys.stderr)
         sys.exit(1)
+    conteudo = gerar_html(cenario, os.path.basename(caminho), resultados)
     try:
         with open(saida, "w", encoding="utf-8") as arquivo:
             arquivo.write(conteudo)

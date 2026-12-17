@@ -546,6 +546,13 @@ class TestVisualizacaoHtml(unittest.TestCase):
                 # Tuplas viram listas no JSON: compara com o resultado já em JSON.
                 esperado = json.loads(json.dumps(simular(cenario, algoritmo)))
                 self.assertEqual(dados["resultados"][algoritmo], esperado)
+        # Calculado à mão: em t=5, o RM dá a CPU a τ1/J2 e o EDF mantém τ2/J1.
+        no_t5 = {
+            algoritmo: next(p for p in dados["resultados"][algoritmo]["passos"] if p["instante"] == 5)
+            for algoritmo in ("edf", "rm")
+        }
+        self.assertEqual(no_t5["rm"]["processadores"], [["τ1", 2]])
+        self.assertEqual(no_t5["edf"]["processadores"], [["τ2", 1]])
 
     def test_nome_com_fechamento_de_script_nao_quebra_o_html(self):
         nome = "</script><b>&"
