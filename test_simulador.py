@@ -3,9 +3,13 @@
 Os valores esperados foram calculados à mão, unidade por unidade de tempo.
 """
 
+import os
+import subprocess
+import sys
+import tempfile
 import unittest
 
-from simulador import simular
+from simulador import CenarioInvalido, simular
 
 # Exemplo dos slides da disciplina: τ1:(1,3) e τ2:(3,7), 1 processador.
 SLIDES = {"tasks": [{"name": "τ1", "C": 1, "T": 3}, {"name": "τ2", "C": 3, "T": 7}]}
@@ -274,6 +278,113 @@ class TestMultiprocessador(unittest.TestCase):
                     self.assertEqual(
                         simular(explicito, algoritmo), simular(cenario, algoritmo)
                     )
+
+
+
+class TestCenarioInvalido(unittest.TestCase):
+    def assertInvalido(self, cenario, algoritmo, *trechos):
+        with self.assertRaises(CenarioInvalido) as erro:
+            simular(cenario, algoritmo)
+        for trecho in trechos:
+            self.assertIn(trecho, str(erro.exception))
+
+    def test_algoritmo_desconhecido_lista_os_disponiveis(self):
+        self.assertInvalido(SLIDES, "fifo", "algoritmo desconhecido: 'fifo'", "edf, rm")
+
+    def test_cenario_sem_tarefas(self):
+        self.assertInvalido({}, "edf", "falta o campo 'tasks'")
+
+    def test_lista_de_tarefas_vazia(self):
+        self.assertInvalido({"tasks": []}, "edf", "'tasks' deve ser uma lista com pelo menos uma tarefa")
+
+    def test_tarefa_sem_campo_obrigatorio(self):
+        cenario = {"tasks": [{"name": "τ1", "T": 3}]}
+        self.assertInvalido(cenario, "edf", "tarefa 1 (τ1): falta o campo 'C'")
+
+    def test_horizonte_grande_demais(self):
+        # Sem "horizon", vale o hiperperíodo: MMC(9973, 9967) = 99 400 891.
+        primos = {"tasks": [{"name": "a", "C": 1, "T": 9973}, {"name": "b", "C": 1, "T": 9967}]}
+        self.assertInvalido(primos, "edf", "horizonte de 99400891 unidades é grande demais")
+        self.assertInvalido(dict(SLIDES, horizon=10_001), "edf", "grande demais (máximo 10000)")
+
+    def test_raiz_que_nao_e_objeto(self):
+        self.assertInvalido([], "edf", "o cenário deve ser um objeto JSON")
+
+    def test_nome_que_nao_e_texto(self):
+        for nome in (1, None, "", ["x"]):
+            with self.subTest(nome=nome):
+                cenario = {"tasks": [{"name": nome, "C": 1, "T": 3}]}
+                self.assertInvalido(cenario, "edf", "tarefa 1: 'name' deve ser um texto não vazio")
+
+    def test_nomes_repetidos(self):
+        cenario = {"tasks": [{"name": "a", "C": 1, "T": 3}, {"name": "a", "C": 2, "T": 4}]}
+        self.assertInvalido(cenario, "edf", "tarefa 2 (a): o nome 'a' já foi usado por outra tarefa")
+
+    def test_tarefa_sem_nome(self):
+        self.assertInvalido({"tasks": [{"C": 1, "T": 3}]}, "edf", "tarefa 1: falta o campo 'name'")
+
+    def test_c_ou_t_nao_positivo(self):
+        for campo, valor in [("C", 0), ("T", -3), ("C", 1.5), ("T", "7")]:
+            tarefa = {"name": "τ1", "C": 1, "T": 3, campo: valor}
+            with self.subTest(campo=campo, valor=valor):
+                self.assertInvalido(
+                    {"tasks": [tarefa]}, "edf",
+                    f"tarefa 1 (τ1): '{campo}' deve ser um inteiro positivo",
+                )
+
+    def test_c_maior_que_t(self):
+        cenario = {"tasks": [{"name": "τ1", "C": 4, "T": 3}]}
+        self.assertInvalido(cenario, "edf", "tarefa 1 (τ1): C = 4 é maior que T = 3")
+
+    def test_processadores_ou_horizonte_nao_positivo(self):
+        for campo in ("processors", "horizon"):
+            with self.subTest(campo=campo):
+                self.assertInvalido(
+                    dict(SLIDES, **{campo: 0}), "edf", f"'{campo}' deve ser um inteiro positivo"
+                )
+
+
+class TestLinhaDeComando(unittest.TestCase):
+    """Erros na linha de comando: mensagem em português, saída != 0, sem traceback."""
+
+    def rodar(self, conteudo, algoritmo="edf"):
+        with tempfile.TemporaryDirectory() as pasta:
+            caminho = os.path.join(pasta, "cenario.json")
+            if conteudo is not None:  # None: não cria o arquivo
+                with open(caminho, "w", encoding="utf-8") as arquivo:
+                    arquivo.write(conteudo)
+            return subprocess.run(
+                [sys.executable, "simulador.py", caminho, algoritmo],
+                capture_output=True, text=True,
+                cwd=os.path.dirname(os.path.abspath(__file__)),
+            )
+
+    def assertErro(self, processo, trecho):
+        self.assertNotEqual(processo.returncode, 0)
+        self.assertNotIn("Traceback", processo.stderr)
+        self.assertIn(trecho, processo.stderr)
+
+    def test_arquivo_inexistente(self):
+        self.assertErro(self.rodar(None), "não encontrado")
+
+    def test_json_invalido(self):
+        self.assertErro(self.rodar('{"tasks": [}'), "não é um JSON válido (linha 1, coluna 12)")
+
+    def test_cenario_invalido(self):
+        self.assertErro(self.rodar('{"tasks": []}'), "'tasks' deve ser uma lista")
+
+    def test_algoritmo_desconhecido(self):
+        processo = self.rodar('{"tasks": [{"name": "τ1", "C": 1, "T": 3}]}', "fifo")
+        self.assertErro(processo, "disponíveis: edf, rm")
+
+    def test_arquivo_com_bom_e_aceito(self):
+        processo = self.rodar('\ufeff{"tasks": [{"name": "τ1", "C": 1, "T": 3}]}')
+        self.assertEqual(processo.returncode, 0, processo.stderr)
+
+    def test_cenario_valido_continua_funcionando(self):
+        processo = self.rodar('{"tasks": [{"name": "τ1", "C": 1, "T": 3}]}')
+        self.assertEqual(processo.returncode, 0)
+        self.assertIn("t=0 liberação τ1/J1", processo.stdout)
 
 
 if __name__ == "__main__":

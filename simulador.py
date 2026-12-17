@@ -74,6 +74,79 @@ def veredito(u, limite):
 
 
 # ---------------------------------------------------------------------------
+# Validação: um cenário inválido vira uma mensagem clara, não um traceback.
+# ---------------------------------------------------------------------------
+
+class CenarioInvalido(Exception):
+    """Erro na entrada (arquivo, cenário ou algoritmo), com mensagem em português."""
+
+
+HORIZONTE_MAXIMO = 10_000  # o Gantt tem 1 caractere por unidade de tempo
+
+
+def inteiro_positivo(valor):
+    """True para 1, 2, 3, ... (bool conta como int em Python, então é barrado)."""
+    return isinstance(valor, int) and not isinstance(valor, bool) and valor > 0
+
+
+def validar(cenario, algoritmo):
+    """Confere o cenário e o algoritmo antes de simular."""
+    if algoritmo not in ALGORITMOS:
+        disponiveis = ", ".join(ALGORITMOS)
+        raise CenarioInvalido(
+            f"algoritmo desconhecido: '{algoritmo}' (disponíveis: {disponiveis})"
+        )
+    if not isinstance(cenario, dict):
+        raise CenarioInvalido("o cenário deve ser um objeto JSON: { \"tasks\": [...] }")
+    if "tasks" not in cenario:
+        raise CenarioInvalido("falta o campo 'tasks' (a lista de tarefas)")
+    for campo in ("processors", "horizon"):
+        if campo in cenario and not inteiro_positivo(cenario[campo]):
+            raise CenarioInvalido(f"'{campo}' deve ser um inteiro positivo")
+
+    tarefas = cenario["tasks"]
+    if not isinstance(tarefas, list) or not tarefas:
+        raise CenarioInvalido("'tasks' deve ser uma lista com pelo menos uma tarefa")
+    nomes_usados = set()
+    for i, tarefa in enumerate(tarefas, start=1):
+        validar_tarefa(i, tarefa, nomes_usados)
+
+    horizonte = cenario.get("horizon", hiperperiodo(tarefas))
+    if horizonte > HORIZONTE_MAXIMO:
+        raise CenarioInvalido(
+            f"horizonte de {horizonte} unidades é grande demais (máximo {HORIZONTE_MAXIMO});"
+            " defina um 'horizon' menor no cenário"
+        )
+
+
+def validar_tarefa(i, tarefa, nomes_usados):
+    """Confere a i-ésima tarefa (contando de 1, como o usuário conta)."""
+    if not isinstance(tarefa, dict):
+        raise CenarioInvalido(f"tarefa {i}: deve ser um objeto com name, C e T")
+    if "name" not in tarefa:
+        raise CenarioInvalido(f"tarefa {i}: falta o campo 'name'")
+    nome = tarefa["name"]
+    if not isinstance(nome, str) or not nome:
+        raise CenarioInvalido(f"tarefa {i}: 'name' deve ser um texto não vazio")
+
+    # Daqui em diante, as mensagens já podem citar o nome da tarefa.
+    rotulo = f"tarefa {i} ({nome})"
+    if nome in nomes_usados:
+        raise CenarioInvalido(f"{rotulo}: o nome '{nome}' já foi usado por outra tarefa")
+    nomes_usados.add(nome)
+    for campo in ("C", "T"):
+        if campo not in tarefa:
+            raise CenarioInvalido(f"{rotulo}: falta o campo '{campo}'")
+        if not inteiro_positivo(tarefa[campo]):
+            raise CenarioInvalido(f"{rotulo}: '{campo}' deve ser um inteiro positivo")
+    if tarefa["C"] > tarefa["T"]:
+        raise CenarioInvalido(
+            f"{rotulo}: C = {tarefa['C']} é maior que T = {tarefa['T']}"
+            " (o job não cabe no próprio período)"
+        )
+
+
+# ---------------------------------------------------------------------------
 # Simulação
 # ---------------------------------------------------------------------------
 
@@ -207,6 +280,7 @@ def simular(cenario, algoritmo):
       - "resumo": utilização (total e por processador), limite e veredito do
         teste de utilização (só com 1 processador), jobs concluídos e perdas.
     """
+    validar(cenario, algoritmo)
     prioridade = ALGORITMOS[algoritmo]
     tarefas = cenario["tasks"]
     horizonte = cenario.get("horizon", hiperperiodo(tarefas))
@@ -274,8 +348,18 @@ def simular(cenario, algoritmo):
 
 def ler_cenario(caminho):
     """Lê o cenário (processadores, horizonte e tarefas) de um arquivo JSON."""
-    with open(caminho, encoding="utf-8") as arquivo:
-        return json.load(arquivo)
+    try:
+        # utf-8-sig: aceita também o arquivo salvo com BOM (comum no Windows).
+        with open(caminho, encoding="utf-8-sig") as arquivo:
+            return json.load(arquivo)
+    except FileNotFoundError:
+        raise CenarioInvalido(f"arquivo '{caminho}' não encontrado") from None
+    except json.JSONDecodeError as erro:
+        raise CenarioInvalido(
+            f"'{caminho}' não é um JSON válido (linha {erro.lineno}, coluna {erro.colno})"
+        ) from None
+    except (OSError, UnicodeDecodeError, RecursionError):
+        raise CenarioInvalido(f"não foi possível ler o arquivo '{caminho}'") from None
 
 
 def imprimir_log(eventos, perdas):
@@ -386,8 +470,12 @@ def main():
         sys.exit(1)
     caminho, algoritmo = sys.argv[1], sys.argv[2]
 
-    cenario = ler_cenario(caminho)
-    resultado = simular(cenario, algoritmo)
+    try:
+        cenario = ler_cenario(caminho)
+        resultado = simular(cenario, algoritmo)
+    except CenarioInvalido as erro:
+        print(f"erro: {erro}", file=sys.stderr)
+        sys.exit(1)
     perdas = resultado["resumo"]["perdas"]
     horizonte = resultado["horizonte"]
 
